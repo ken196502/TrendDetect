@@ -9,7 +9,15 @@
   "scripts": {
     "start": "tsx src/cli.ts",
     "limit-up": "tsx src/cli.ts",
-    "report": "tsx src/report.ts"
+    "momentum": "tsx src/momentum-cli.ts",
+    "report": "tsx src/report.ts",
+    "weekly-picks": "tsx src/weekly-picks-cli.ts",
+    "dev": "pnpm --dir dashboard dev",
+    "build": "pnpm --dir dashboard build",
+    "preview": "pnpm --dir dashboard preview",
+    "dashboard": "pnpm --dir dashboard dev",
+    "dashboard:build": "pnpm --dir dashboard build",
+    "dashboard:preview": "pnpm --dir dashboard preview"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
