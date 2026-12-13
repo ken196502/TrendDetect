@@ -1,23 +1,24 @@
 /**
- * 给已生成的榜单补近 5 根日/周/月 K 线。
+ * 给已生成的榜单补近端日/周/月 K 线。
  * 写入 output/weekly-picks.json 的 klines，并回填 output/momentum.json 的 ohlc，
- * 这样下次 weekly-picks 重算仍能带上缩略图。
+ * 这样下次 weekly-picks 重算仍能带上侧边预览用的 K 线。
  */
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { KLineBar, MultiPeriodKLines } from "./tencent.ts";
 import { fetchStockMultiPeriodKLines } from "./tencent.ts";
-import type { PeriodMomentum } from "./momentum.ts";
+import { CHART_OHLC_BARS, type PeriodMomentum } from "./momentum.ts";
 import type { StockMomentumRecord } from "./momentum-service.ts";
 import type { PickKLine, PickKLines, WeeklyPicksReport } from "./weekly-picks.ts";
 
 const PICKS_PATH = path.resolve("output/weekly-picks.json");
 const MOMENTUM_PATH = path.resolve("output/momentum.json");
 const CONCURRENCY = 4;
-const BAR_COUNT = 5;
+const BAR_COUNTS = { day: 30, week: 12, month: 12 } as const;
+const FETCH_COUNT = Math.max(BAR_COUNTS.day, BAR_COUNTS.week, BAR_COUNTS.month);
 
-function toPickBars(bars: KLineBar[]): PickKLine[] {
-  return bars.slice(-BAR_COUNT).map((bar) => ({
+function toPickBars(bars: KLineBar[], maxBars: number): PickKLine[] {
+  return bars.slice(-maxBars).map((bar) => ({
     date: bar.date,
     open: bar.open,
     close: bar.close,
@@ -27,7 +28,7 @@ function toPickBars(bars: KLineBar[]): PickKLine[] {
 }
 
 function toOhlc(bars: KLineBar[]): KLineBar[] {
-  return bars.slice(-BAR_COUNT);
+  return bars.slice(-CHART_OHLC_BARS);
 }
 
 async function mapPool<T, R>(
@@ -63,7 +64,7 @@ async function main(): Promise<void> {
   const picksRaw = await readFile(PICKS_PATH, "utf8");
   const report = JSON.parse(picksRaw) as WeeklyPicksReport;
   const codes = report.picks.map((pick) => pick.code);
-  console.log(`[enrich-klines] 榜单 ${codes.length} 只，开始拉取近 ${BAR_COUNT} 根日/周/月 K 线，并发 ${CONCURRENCY}`);
+  console.log(`[enrich-klines] 榜单 ${codes.length} 只，开始拉取近 ${FETCH_COUNT} 根日/周/月 K 线，并发 ${CONCURRENCY}`);
 
   let done = 0;
   let failed = 0;
@@ -74,11 +75,11 @@ async function main(): Promise<void> {
     const pick = report.picks.find((item) => item.code === code);
     const label = `${code} ${pick?.name ?? ""}`;
     try {
-      const klines = await fetchStockMultiPeriodKLines(code, BAR_COUNT);
+      const klines = await fetchStockMultiPeriodKLines(code, FETCH_COUNT);
       const snapshot: PickKLines = {
-        day: toPickBars(klines.day),
-        week: toPickBars(klines.week),
-        month: toPickBars(klines.month),
+        day: toPickBars(klines.day, BAR_COUNTS.day),
+        week: toPickBars(klines.week, BAR_COUNTS.week),
+        month: toPickBars(klines.month, BAR_COUNTS.month),
       };
       byCode.set(code, { snapshot, raw: klines });
       done += 1;

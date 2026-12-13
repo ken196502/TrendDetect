@@ -28,9 +28,12 @@ export interface PeriodMomentum {
   momentum: number;
   direction: TrendDirection;
   bars: BarPureMomentum[];
-  /** 参与本次计算的最近 window 根原始 K 线，供榜单缩略图使用 */
+  /** 最近若干根原始 K 线（默认保留 30 根），供榜单与侧边预览绘图使用 */
   ohlc?: KLineBar[];
 }
+
+/** 展示用 K 线保留根数（动量计算仍只用 window 根）。 */
+export const CHART_OHLC_BARS = 30;
 
 /**
  * 单根 K 线多空纯动量（影线占比统一除以开盘价对齐量纲）：
@@ -135,7 +138,7 @@ export function calcPeriodMomentum(klines: KLineBar[], window = 5): PeriodMoment
   const recent = klines.slice(-window);
   const period = calcPeriodMomentumFromBars(recent.map(calcBarPureMomentum), window);
   if (!period) return null;
-  return { ...period, ohlc: recent };
+  return { ...period, ohlc: klines.slice(-CHART_OHLC_BARS) };
 }
 
 export interface CombinedMomentum {

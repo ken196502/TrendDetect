@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { syncMissingDays } from "./jqka.ts";
 import {
+  CHART_OHLC_BARS,
   calcCombinedMomentum,
   calcPeriodMomentum,
   calcPeriodMomentumFromBars,
@@ -218,7 +219,10 @@ export async function runMomentumScan(opts: MomentumScanOptions = {}): Promise<M
 
     records = await runWithConcurrency(stocks, concurrency, async (stock) => {
       try {
-        const klines = await fetchStockMultiPeriodKLines(stock.code, windowSize + 3);
+        const klines = await fetchStockMultiPeriodKLines(
+          stock.code,
+          Math.max(windowSize + 3, CHART_OHLC_BARS),
+        );
         const day = calcPeriodMomentum(klines.day, windowSize);
         const week = calcPeriodMomentum(klines.week, windowSize);
         const month = calcPeriodMomentum(klines.month, windowSize);

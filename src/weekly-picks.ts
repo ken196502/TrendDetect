@@ -522,10 +522,13 @@ function computeRiskAssessment(
   };
 }
 
-function toPickKLines(period: PeriodMomentum | null): PickKLine[] {
+/** 榜单携带的 K 线根数：日线看形态、周/月线看趋势，控制 JSON 体积。 */
+const PICK_KLINE_BARS = { day: 30, week: 12, month: 12 } as const;
+
+function toPickKLines(period: PeriodMomentum | null, maxBars: number): PickKLine[] {
   const bars = period?.ohlc;
   if (!bars || bars.length === 0) return [];
-  return bars.slice(-5).map((bar) => ({
+  return bars.slice(-maxBars).map((bar) => ({
     date: bar.date,
     open: bar.open,
     close: bar.close,
@@ -651,9 +654,9 @@ export function buildWeeklyPicks(
       weekBull: r.week!.bull.total,
       monthBull: r.month!.bull.total,
       klines: {
-        day: toPickKLines(r.day),
-        week: toPickKLines(r.week),
-        month: toPickKLines(r.month),
+        day: toPickKLines(r.day, PICK_KLINE_BARS.day),
+        week: toPickKLines(r.week, PICK_KLINE_BARS.week),
+        month: toPickKLines(r.month, PICK_KLINE_BARS.month),
       },
       limitUpCount: r.stock.limitUpCount,
       maxBoardCount: r.stock.maxBoardCount,

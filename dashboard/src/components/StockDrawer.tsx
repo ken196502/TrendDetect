@@ -3,12 +3,14 @@ import {
   Activity,
   AlertTriangle,
   Calendar,
+  ChartCandlestick,
   ChevronLeft,
   ChevronRight,
   Crown,
   Flame,
   Hash,
   Layers,
+  ShieldAlert,
   Tag,
   TrendingUp,
   X,
@@ -22,6 +24,7 @@ import {
   getTierTagClass,
 } from '../utils/format';
 import { CitationText } from './CitationText';
+import { KlinePanel } from './KlinePanel';
 
 interface StockDrawerProps {
   pick: WeeklyPick | null;
@@ -114,72 +117,38 @@ export const StockDrawer: React.FC<StockDrawerProps> = ({
             )}
           </div>
 
-          {/* Score Breakdown */}
-          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
-              <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)' }}>综合潜力评分</span>
-              <span className="mono" style={{ fontSize: 22, fontWeight: 700 }}>
-                {pick.finalScore.toFixed(1)}
-              </span>
-            </div>
-
-            {[
-              { label: '多头动量分 (45%)', val: pick.momentumScore, color: '#2f7d4d' },
-              { label: '资讯持续性分 (45%)', val: pick.newsScore, color: '#2383e2' },
-              { label: '低位位置/活跃分 (10%)', val: pick.activityScore, color: '#d9730d' },
-            ].map((item) => (
-              <div key={item.label} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5 }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>{item.label}</span>
-                  <span className="mono" style={{ fontWeight: 600 }}>{item.val.toFixed(1)}</span>
-                </div>
-                <div style={{ height: 5, background: 'var(--border)', borderRadius: 99, overflow: 'hidden' }}>
-                  <div
-                    style={{
-                      width: `${Math.min(100, Math.max(0, item.val))}%`,
-                      height: '100%',
-                      background: item.color,
-                      borderRadius: 99,
-                    }}
-                  />
-                </div>
-              </div>
-            ))}
-
+          {/* K 线走势（原综合潜力评分卡片位置） */}
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div
               style={{
-                borderTop: '1px solid var(--border)',
-                paddingTop: 8,
                 display: 'flex',
-                flexDirection: 'column',
-                gap: 5,
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                flexWrap: 'wrap',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11.5 }}>
-                <span style={{ color: 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  位置与追高风控
-                  {pick.positionStage && (
-                    <span className={getPositionStageTagClass(pick.positionStage)}>
-                      {pick.positionStage}
-                    </span>
-                  )}
-                </span>
-                <span
-                  className="mono"
-                  style={{
-                    fontWeight: 600,
-                    color: (pick.riskPenalty ?? 0) > 0 ? 'var(--tag-red-fg)' : 'var(--tag-green-fg)',
-                  }}
-                >
-                  {(pick.riskPenalty ?? 0) > 0 ? `-${pick.riskPenalty!.toFixed(1)} 分` : '无扣分'}
-                </span>
-              </div>
-              {pick.riskReasons && pick.riskReasons.length > 0 && (
-                <div style={{ fontSize: 11, color: '#93291e', lineHeight: 1.5 }}>
-                  {pick.riskReasons.join('；')}
-                </div>
-              )}
+              <span
+                style={{
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: 'var(--text-secondary)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                }}
+              >
+                <ChartCandlestick size={13} />
+                K 线走势
+              </span>
+              <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                综合 <strong style={{ color: 'var(--text-primary)' }}>{pick.finalScore.toFixed(1)}</strong>
+                {' · '}动量 {pick.momentumScore.toFixed(1)}
+                {' · '}资讯 {pick.newsScore.toFixed(0)}
+                {' · '}活跃 {pick.activityScore.toFixed(0)}
+              </span>
             </div>
+            <KlinePanel klines={pick.klines} />
           </div>
 
           {/* Properties (Notion Page Properties style) */}
@@ -196,6 +165,46 @@ export const StockDrawer: React.FC<StockDrawerProps> = ({
               <span className="prop-key"><Flame size={12} /> 涨停基因</span>
               <span className="prop-val mono">
                 最高 {pick.maxBoardCount} 板 · 近 2 周 {pick.limitUpCount} 次 ({pick.latestBoards || '-'})
+              </span>
+            </div>
+            <div className="prop-row">
+              <span className="prop-key"><Activity size={12} /> 位置阶段</span>
+              <span className="prop-val">
+                {pick.positionStage ? (
+                  <span className={getPositionStageTagClass(pick.positionStage)}>{pick.positionStage}</span>
+                ) : (
+                  '-'
+                )}
+              </span>
+            </div>
+            <div className="prop-row">
+              <span className="prop-key"><ShieldAlert size={12} /> 追高风控</span>
+              <span
+                className="prop-val"
+                title={pick.riskReasons && pick.riskReasons.length > 0 ? pick.riskReasons.join('；') : undefined}
+              >
+                <span
+                  className="mono"
+                  style={{
+                    fontWeight: 600,
+                    color: (pick.riskPenalty ?? 0) > 0 ? 'var(--tag-red-fg)' : 'var(--tag-green-fg)',
+                  }}
+                >
+                  {(pick.riskPenalty ?? 0) > 0 ? `-${pick.riskPenalty!.toFixed(1)} 分` : '无扣分'}
+                </span>
+                {pick.riskReasons && pick.riskReasons.length > 0 && (
+                  <span
+                    style={{
+                      display: 'block',
+                      marginTop: 2,
+                      fontSize: 11,
+                      color: '#93291e',
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    {pick.riskReasons.join('；')}
+                  </span>
+                )}
               </span>
             </div>
             <div className="prop-row">

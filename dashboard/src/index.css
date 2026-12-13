@@ -800,6 +800,71 @@ a {
   overflow: visible;
 }
 
+/* K 线面板（侧边预览 lightweight-charts） */
+.kline-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kline-tabs {
+  display: flex;
+  gap: 2px;
+  align-self: flex-end;
+  padding: 2px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.kline-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.kline-tab:hover {
+  background: var(--bg-hover);
+}
+
+.kline-tab.active {
+  background: var(--bg);
+  color: var(--text-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 15, 15, 0.06);
+}
+
+.kline-tab-count {
+  font-size: 9.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.kline-canvas {
+  width: 100%;
+}
+
+.kline-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 18px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  text-align: center;
+}
+
 .kline-empty {
   color: var(--text-muted);
   font-size: 11px;
