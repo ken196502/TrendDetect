@@ -795,6 +795,16 @@ a {
   background: var(--text-primary);
 }
 
+.mini-kline {
+  display: block;
+  overflow: visible;
+}
+
+.kline-empty {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
 .reason-cell {
   max-width: 240px;
   overflow: hidden;

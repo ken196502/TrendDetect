@@ -61,6 +61,20 @@ export interface MatchedSectorInfo {
   dimensionScores: SectorDimensionScores;
 }
 
+export interface PickKLine {
+  date: string;
+  open: number;
+  close: number;
+  high: number;
+  low: number;
+}
+
+export interface PickKLines {
+  day: PickKLine[];
+  week: PickKLine[];
+  month: PickKLine[];
+}
+
 export interface WeeklyPick {
   rank: number;
   code: string;
@@ -79,6 +93,7 @@ export interface WeeklyPick {
   dayBull: number;
   weekBull: number;
   monthBull: number;
+  klines?: PickKLines;
   limitUpCount: number;
   maxBoardCount: number;
   latestLimitUpDate: string;

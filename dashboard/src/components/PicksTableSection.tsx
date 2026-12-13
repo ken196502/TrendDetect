@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Tier, WeeklyPick, WeeklyPicksData } from '../types';
+import { MiniKline } from './MiniKline';
 import {
   exportFilteredPicksCsv,
   formatPct,
@@ -395,6 +396,15 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
               <th className="sortable text-right" onClick={() => handleSort('activityScore')} style={{ width: 64 }}>
                 <span className="th-inner">活跃 {renderSortIcon('activityScore')}</span>
               </th>
+              <th style={{ width: 82 }} title="近 5 根日 K">
+                <span className="th-inner">日K</span>
+              </th>
+              <th style={{ width: 82 }} title="近 5 根周 K">
+                <span className="th-inner">周K</span>
+              </th>
+              <th style={{ width: 82 }} title="近 5 根月 K">
+                <span className="th-inner">月K</span>
+              </th>
               <th className="sortable text-right" onClick={() => handleSort('bullBearEdge')} style={{ width: 78 }}>
                 <span className="th-inner">净优势 {renderSortIcon('bullBearEdge')}</span>
               </th>
@@ -412,7 +422,7 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
           <tbody>
             {filteredPicks.length === 0 ? (
               <tr>
-                <td colSpan={12} style={{ textAlign: 'center', padding: '28px 12px', color: 'var(--text-muted)' }}>
+                <td colSpan={15} style={{ textAlign: 'center', padding: '28px 12px', color: 'var(--text-muted)' }}>
                   没有符合当前筛选条件的标的
                 </td>
               </tr>
@@ -477,6 +487,15 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
                     </td>
                     <td className="text-right mono">{p.newsScore.toFixed(0)}</td>
                     <td className="text-right mono">{p.activityScore.toFixed(0)}</td>
+                    <td>
+                      <MiniKline bars={p.klines?.day} label="日" />
+                    </td>
+                    <td>
+                      <MiniKline bars={p.klines?.week} label="周" />
+                    </td>
+                    <td>
+                      <MiniKline bars={p.klines?.month} label="月" />
+                    </td>
                     <td
                       className="text-right mono"
                       style={{

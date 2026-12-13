@@ -2,7 +2,7 @@ import type {
   EvaluationReport,
   SectorEvaluation,
 } from "./evaluation.ts";
-import type { TrendDirection } from "./momentum.ts";
+import type { TrendDirection, PeriodMomentum } from "./momentum.ts";
 import type { StockMomentumRecord } from "./momentum-service.ts";
 
 export type SectorTier = "主攻" | "观察" | "规避" | "中性" | "未命中";
@@ -19,6 +19,21 @@ export interface MatchedSectorInfo {
   risk: string;
   leadersOrCatalyst: string;
   dimensionScores: SectorEvaluation["scores"];
+}
+
+/** 榜单缩略图用的单根 K 线（近 5 根）。 */
+export interface PickKLine {
+  date: string;
+  open: number;
+  close: number;
+  high: number;
+  low: number;
+}
+
+export interface PickKLines {
+  day: PickKLine[];
+  week: PickKLine[];
+  month: PickKLine[];
 }
 
 export interface WeeklyPickItem {
@@ -39,6 +54,8 @@ export interface WeeklyPickItem {
   dayBull: number;
   weekBull: number;
   monthBull: number;
+  /** 日 / 周 / 月各最近 5 根 K 线；旧榜单可能缺失 */
+  klines?: PickKLines;
   limitUpCount: number;
   maxBoardCount: number;
   latestLimitUpDate: string;
@@ -505,6 +522,18 @@ function computeRiskAssessment(
   };
 }
 
+function toPickKLines(period: PeriodMomentum | null): PickKLine[] {
+  const bars = period?.ohlc;
+  if (!bars || bars.length === 0) return [];
+  return bars.slice(-5).map((bar) => ({
+    date: bar.date,
+    open: bar.open,
+    close: bar.close,
+    high: bar.high,
+    low: bar.low,
+  }));
+}
+
 /**
  * 融合动量计算结果与资讯评估报告，生成下周潜力个股榜单。
  */
@@ -621,6 +650,11 @@ export function buildWeeklyPicks(
       dayBull: r.day!.bull.total,
       weekBull: r.week!.bull.total,
       monthBull: r.month!.bull.total,
+      klines: {
+        day: toPickKLines(r.day),
+        week: toPickKLines(r.week),
+        month: toPickKLines(r.month),
+      },
       limitUpCount: r.stock.limitUpCount,
       maxBoardCount: r.stock.maxBoardCount,
       latestLimitUpDate: r.stock.latestLimitUpDate,

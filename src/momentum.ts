@@ -28,6 +28,8 @@ export interface PeriodMomentum {
   momentum: number;
   direction: TrendDirection;
   bars: BarPureMomentum[];
+  /** 参与本次计算的最近 window 根原始 K 线，供榜单缩略图使用 */
+  ohlc?: KLineBar[];
 }
 
 /**
@@ -131,7 +133,9 @@ export function calcPeriodMomentumFromBars(bars: BarPureMomentum[], window = 5):
 export function calcPeriodMomentum(klines: KLineBar[], window = 5): PeriodMomentum | null {
   if (klines.length < window) return null;
   const recent = klines.slice(-window);
-  return calcPeriodMomentumFromBars(recent.map(calcBarPureMomentum), window);
+  const period = calcPeriodMomentumFromBars(recent.map(calcBarPureMomentum), window);
+  if (!period) return null;
+  return { ...period, ohlc: recent };
 }
 
 export interface CombinedMomentum {

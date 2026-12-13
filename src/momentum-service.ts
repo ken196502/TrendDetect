@@ -45,6 +45,20 @@ export interface MomentumScanOptions {
   onProgress?: (completed: number, total: number, failed: number, elapsedSec: string) => void;
 }
 
+/** 离线重算只改得分，近端 K 线按日期对齐后原样保留。 */
+function withPreservedOhlc(
+  next: PeriodMomentum | null,
+  prev: PeriodMomentum | null,
+): PeriodMomentum | null {
+  if (!next) return null;
+  const ohlc = prev?.ohlc;
+  if (!ohlc || ohlc.length === 0) return next;
+  const dates = new Set(next.bars.map((bar) => bar.date));
+  const aligned = ohlc.filter((bar) => dates.has(bar.date));
+  if (aligned.length === 0) return next;
+  return { ...next, ohlc: aligned };
+}
+
 function formatPctNum(val: number | null | undefined): string {
   if (val === null || val === undefined || !Number.isFinite(val)) return "";
   return (val * 100).toFixed(2);
@@ -142,9 +156,18 @@ export function recalcMomentumRecords(
   windowSize = 5,
 ): StockMomentumRecord[] {
   return records.map((r) => {
-    const day = r.day ? calcPeriodMomentumFromBars(r.day.bars, windowSize) : null;
-    const week = r.week ? calcPeriodMomentumFromBars(r.week.bars, windowSize) : null;
-    const month = r.month ? calcPeriodMomentumFromBars(r.month.bars, windowSize) : null;
+    const day = withPreservedOhlc(
+      r.day ? calcPeriodMomentumFromBars(r.day.bars, windowSize) : null,
+      r.day,
+    );
+    const week = withPreservedOhlc(
+      r.week ? calcPeriodMomentumFromBars(r.week.bars, windowSize) : null,
+      r.week,
+    );
+    const month = withPreservedOhlc(
+      r.month ? calcPeriodMomentumFromBars(r.month.bars, windowSize) : null,
+      r.month,
+    );
     const combined = calcCombinedMomentum(day, week, month);
     return {
       stock: r.stock,
