@@ -1,0 +1,139 @@
+import { DatabaseSync } from "node:sqlite";
+import type { LimitUpRow } from "./types.ts";
+
+/**
+ * Node 自带 node:sqlite 存储，两张表：
+ * - stock(code PK, name)：股票基础信息
+ * - limit_up(date, code PK)：每日涨停明细（存全部涨停，统计口径在查询时过滤）
+ * 补齐时与腾讯上证日K的交易日历比对（见 jqka.ts syncMissingDays）。
+ */
+export function openDb(dbPath: string): DatabaseSync {
+  const db = new DatabaseSync(dbPath);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS stock (
+      code TEXT PRIMARY KEY,
+      name TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS limit_up (
+      date        TEXT NOT NULL,
+      code        TEXT NOT NULL,
+      boards      TEXT NOT NULL,
+      board_count INTEGER NOT NULL,
+      seal_time   TEXT NOT NULL,
+      seal_bucket TEXT NOT NULL,
+      reason      TEXT NOT NULL,
+      sectors     TEXT NOT NULL,
+      PRIMARY KEY (date, code),
+      FOREIGN KEY (code) REFERENCES stock(code)
+    )
+  `);
+  return db;
+}
+
+/** 落库一个交易日的全量涨停数据，同日期覆盖重写。 */
+export function saveDayToDb(db: DatabaseSync, date: string, rows: LimitUpRow[]): void {
+  const upsertStock = db.prepare(
+    "INSERT INTO stock (code, name) VALUES (?, ?) ON CONFLICT(code) DO UPDATE SET name = excluded.name",
+  );
+  const insertLimitUp = db.prepare(`
+    INSERT OR REPLACE INTO limit_up
+      (date, code, boards, board_count, seal_time, seal_bucket, reason, sectors)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  db.exec("BEGIN");
+  try {
+    db.prepare("DELETE FROM limit_up WHERE date = ?").run(date);
+    for (const r of rows) {
+      upsertStock.run(r.code, r.name);
+      insertLimitUp.run(date, r.code, r.boards, r.boardCount, r.sealTime, r.sealBucket, r.reason, r.sectors);
+    }
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+}
+
+/** 库内已有数据的交易日（去重），升序。 */
+export function getTradingDates(db: DatabaseSync): string[] {
+  const rows = db.prepare("SELECT DISTINCT date FROM limit_up ORDER BY date ASC").all() as { date: string }[];
+  return rows.map((r) => r.date);
+}
+
+/** 统计口径查询：最近 days 个交易日、板数 >= minBoards，日期倒序、日内按封板区间升序。 */
+export function queryLimitUpRows(db: DatabaseSync, days: number, minBoards: number): LimitUpRow[] {
+  return db.prepare(`
+    WITH recent AS (SELECT DISTINCT date FROM limit_up ORDER BY date DESC LIMIT ?)
+    SELECT lu.date,
+           s.name,
+           lu.code,
+           lu.boards,
+           lu.board_count AS boardCount,
+           lu.seal_time   AS sealTime,
+           lu.seal_bucket AS sealBucket,
+           lu.reason,
+           lu.sectors
+    FROM limit_up lu
+    JOIN stock s ON s.code = lu.code
+    JOIN recent r ON r.date = lu.date
+    WHERE lu.board_count >= ?
+    ORDER BY lu.date DESC, lu.seal_time ASC, lu.board_count DESC, lu.code ASC
+  `).all(days, minBoards) as unknown as LimitUpRow[];
+}
+
+export interface RecentLimitUpStock {
+  code: string;
+  name: string;
+  limitUpCount: number;
+  maxBoardCount: number;
+  latestLimitUpDate: string;
+  latestBoards: string;
+  latestReason: string;
+  latestSectors: string;
+}
+
+/** 查询最近 days 个交易日内出现过涨停（板数 >= minBoards）的去重个股及摘要信息。 */
+export function queryRecentLimitUpStocks(
+  db: DatabaseSync,
+  days: number,
+  minBoards = 1,
+): RecentLimitUpStock[] {
+  return db.prepare(`
+    WITH recent AS (
+      SELECT DISTINCT date FROM limit_up ORDER BY date DESC LIMIT ?
+    ),
+    filtered AS (
+      SELECT lu.date,
+             lu.code,
+             s.name,
+             lu.boards,
+             lu.board_count,
+             lu.reason,
+             lu.sectors,
+             ROW_NUMBER() OVER (PARTITION BY lu.code ORDER BY lu.date DESC) AS rn
+      FROM limit_up lu
+      JOIN stock s ON s.code = lu.code
+      JOIN recent r ON r.date = lu.date
+      WHERE lu.board_count >= ?
+    ),
+    agg AS (
+      SELECT code,
+             COUNT(*) AS limitUpCount,
+             MAX(board_count) AS maxBoardCount
+      FROM filtered
+      GROUP BY code
+    )
+    SELECT f.code,
+           f.name,
+           a.limitUpCount,
+           a.maxBoardCount,
+           f.date AS latestLimitUpDate,
+           f.boards AS latestBoards,
+           f.reason AS latestReason,
+           f.sectors AS latestSectors
+    FROM filtered f
+    JOIN agg a ON a.code = f.code
+    WHERE f.rn = 1
+    ORDER BY f.date DESC, a.limitUpCount DESC, a.maxBoardCount DESC, f.code ASC
+  `).all(days, minBoards) as unknown as RecentLimitUpStock[];
+}

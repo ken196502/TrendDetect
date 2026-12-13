@@ -1,0 +1,563 @@
+import React from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Crown,
+  Download,
+  FileSpreadsheet,
+  Filter,
+  RotateCcw,
+  Search,
+  ShieldCheck,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
+import type { Tier, WeeklyPick, WeeklyPicksData } from '../types';
+import { MiniKline } from './MiniKline';
+import {
+  exportFilteredPicksCsv,
+  formatPct,
+  formatShortDate,
+  getPositionStageTagClass,
+  getTierTagClass,
+} from '../utils/format';
+
+export type PicksViewKey = 'all' | 'focus' | 'leaders' | 'watch' | 'avoid' | 'unmatched';
+
+type SortKey =
+  | 'rank'
+  | 'finalScore'
+  | 'momentumScore'
+  | 'newsScore'
+  | 'activityScore'
+  | 'bullBearEdge'
+  | 'maxBoardCount'
+  | 'limitUpCount'
+  | 'latestLimitUpDate';
+
+interface PicksTableSectionProps {
+  data: WeeklyPicksData;
+  selectedCode: string | null;
+  onSelectPick: (pick: WeeklyPick) => void;
+  sectorFilter: string;
+  onSectorFilterChange: (sector: string) => void;
+  dateFilter: string;
+  onDateFilterChange: (date: string) => void;
+}
+
+export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
+  data,
+  selectedCode,
+  onSelectPick,
+  sectorFilter,
+  onSectorFilterChange,
+  dateFilter,
+  onDateFilterChange,
+}) => {
+  const { picks, sectors, params } = data;
+
+  const [view, setView] = React.useState<PicksViewKey>('all');
+  const [query, setQuery] = React.useState('');
+  const [minBoards, setMinBoards] = React.useState<number>(0);
+  const [hideHighRisk, setHideHighRisk] = React.useState<boolean>(false);
+  const [sortKey, setSortKey] = React.useState<SortKey>('finalScore');
+  const [sortDir, setSortDir] = React.useState<'asc' | 'desc'>('desc');
+
+  // Optional custom weight simulator
+  const [showWeights, setShowWeights] = React.useState(false);
+  const [wMomentum, setWMomentum] = React.useState(Math.round(params.momentumWeight * 100));
+  const [wNews, setWNews] = React.useState(Math.round(params.newsWeight * 100));
+  const [wActivity, setWActivity] = React.useState(Math.round(params.activityWeight * 100));
+
+  const isCustomWeights =
+    wMomentum !== Math.round(params.momentumWeight * 100) ||
+    wNews !== Math.round(params.newsWeight * 100) ||
+    wActivity !== Math.round(params.activityWeight * 100);
+
+  const resetWeights = () => {
+    setWMomentum(Math.round(params.momentumWeight * 100));
+    setWNews(Math.round(params.newsWeight * 100));
+    setWActivity(Math.round(params.activityWeight * 100));
+  };
+
+  const computeScore = React.useCallback(
+    (p: WeeklyPick): number => {
+      if (!isCustomWeights) return p.finalScore;
+      const totalW = wMomentum + wNews + wActivity;
+      if (totalW <= 0) return p.finalScore;
+      const raw =
+        (p.momentumScore * wMomentum + p.newsScore * wNews + p.activityScore * wActivity) / totalW;
+      return Math.max(0, Math.min(100, raw - (p.riskPenalty ?? 0)));
+    },
+    [isCustomWeights, wMomentum, wNews, wActivity],
+  );
+
+  const viewCounts = React.useMemo(() => {
+    let focus = 0;
+    let leaders = 0;
+    let watch = 0;
+    let avoid = 0;
+    let unmatched = 0;
+    for (const p of picks) {
+      if (p.tier === '主攻') focus += 1;
+      if (p.tier === '观察') watch += 1;
+      if (p.tier === '规避') avoid += 1;
+      if (p.tier === '未命中') unmatched += 1;
+      if (p.matchedSector?.isDirectLeader || p.tags.includes('报告点名龙头')) leaders += 1;
+    }
+    return { all: picks.length, focus, leaders, watch, avoid, unmatched };
+  }, [picks]);
+
+  const filteredPicks = React.useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = picks.filter((p) => {
+      if (view === 'focus' && p.tier !== '主攻') return false;
+      if (view === 'watch' && p.tier !== '观察') return false;
+      if (view === 'avoid' && p.tier !== '规避') return false;
+      if (view === 'unmatched' && p.tier !== '未命中') return false;
+      if (view === 'leaders' && !(p.matchedSector?.isDirectLeader || p.tags.includes('报告点名龙头'))) {
+        return false;
+      }
+
+      if (sectorFilter) {
+        if (sectorFilter === '__unmatched__') {
+          if (p.matchedSector !== null) return false;
+        } else if (p.matchedSector?.sector !== sectorFilter) {
+          return false;
+        }
+      }
+
+      if (dateFilter && p.latestLimitUpDate !== dateFilter) return false;
+      if (minBoards > 0 && p.maxBoardCount < minBoards) return false;
+      if (hideHighRisk && (p.positionStage === '高位预警' || p.maxBoardCount >= 3)) return false;
+
+      if (q) {
+        const hay = `${p.code} ${p.name} ${p.latestReason} ${p.latestSectors} ${p.matchedSector?.sector ?? ''} ${p.tags.join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+
+      return true;
+    });
+
+    const dir = sortDir === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      let va: number | string;
+      let vb: number | string;
+      if (sortKey === 'finalScore') {
+        va = computeScore(a);
+        vb = computeScore(b);
+      } else {
+        va = a[sortKey];
+        vb = b[sortKey];
+      }
+      if (typeof va === 'string' && typeof vb === 'string') {
+        return va.localeCompare(vb) * dir;
+      }
+      return ((va as number) - (vb as number)) * dir;
+    });
+  }, [picks, view, sectorFilter, dateFilter, minBoards, hideHighRisk, query, sortKey, sortDir, computeScore]);
+
+  const handleSort = (key: SortKey) => {
+    if (sortKey === key) {
+      setSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'));
+    } else {
+      setSortKey(key);
+      setSortDir(key === 'rank' ? 'asc' : 'desc');
+    }
+  };
+
+  const renderSortIcon = (key: SortKey) => {
+    if (sortKey !== key) return <ArrowUpDown size={11} style={{ color: 'var(--text-muted)' }} />;
+    return sortDir === 'desc' ? <ArrowDown size={11} /> : <ArrowUp size={11} />;
+  };
+
+  const viewTabs: { key: PicksViewKey; label: string; count: number }[] = [
+    { key: 'all', label: '全部候选', count: viewCounts.all },
+    { key: 'focus', label: '主攻主线', count: viewCounts.focus },
+    { key: 'leaders', label: '报告点名龙头', count: viewCounts.leaders },
+    { key: 'watch', label: '轮动观察', count: viewCounts.watch },
+    { key: 'avoid', label: '防退潮规避', count: viewCounts.avoid },
+    { key: 'unmatched', label: '未命中高动量', count: viewCounts.unmatched },
+  ];
+
+  const hasActiveFilters = Boolean(query || sectorFilter || dateFilter || minBoards > 0 || hideHighRisk || view !== 'all');
+
+  return (
+    <div className="section-block" style={{ gap: 10 }}>
+      <div className="section-heading">
+        <h2 className="section-title">
+          <FileSpreadsheet size={15} />
+          下周潜力榜单数据库
+        </h2>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className={`btn ${showWeights || isCustomWeights ? 'btn-primary' : ''}`}
+            onClick={() => setShowWeights((v) => !v)}
+          >
+            <SlidersHorizontal size={12} />
+            权重试算
+            {isCustomWeights && <span className="mono">({wMomentum}/{wNews}/{wActivity})</span>}
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => exportFilteredPicksCsv(filteredPicks)}
+            title="导出当前筛选后的结果"
+          >
+            <Download size={12} />
+            导出当前 ({filteredPicks.length})
+          </button>
+          <a
+            href="/api/weekly-picks.csv?download=1"
+            className="btn"
+            title="直接下载后端 output/weekly-picks.csv"
+          >
+            <FileSpreadsheet size={12} />
+            原始 CSV
+          </a>
+        </div>
+      </div>
+
+      {/* Notion Database Views */}
+      <div className="db-toolbar">
+        <div className="db-views">
+          <div className="db-view-tabs">
+            {viewTabs.map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                className={`db-view-tab ${view === tab.key ? 'active' : ''}`}
+                onClick={() => setView(tab.key)}
+              >
+                <span>{tab.label}</span>
+                <span className="db-view-count">{tab.count}</span>
+              </button>
+            ))}
+          </div>
+          <span style={{ fontSize: 11.5, color: 'var(--text-muted)', paddingBottom: 4, whiteSpace: 'nowrap' }}>
+            当前显示 <strong style={{ color: 'var(--text-primary)' }}>{filteredPicks.length}</strong> / {picks.length}
+          </span>
+        </div>
+
+        {/* Weight Simulator Panel */}
+        {showWeights && (
+          <div className="weight-panel">
+            <span style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>综合分权重实时试算</span>
+            <label className="weight-control">
+              <span>动量</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={wMomentum}
+                onChange={(e) => setWMomentum(Number(e.target.value))}
+              />
+              <span className="mono" style={{ width: 28 }}>{wMomentum}</span>
+            </label>
+            <label className="weight-control">
+              <span>资讯</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={wNews}
+                onChange={(e) => setWNews(Number(e.target.value))}
+              />
+              <span className="mono" style={{ width: 28 }}>{wNews}</span>
+            </label>
+            <label className="weight-control">
+              <span>活跃度</span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={wActivity}
+                onChange={(e) => setWActivity(Number(e.target.value))}
+              />
+              <span className="mono" style={{ width: 28 }}>{wActivity}</span>
+            </label>
+            {isCustomWeights && (
+              <button type="button" className="btn btn-ghost" onClick={resetWeights}>
+                <RotateCcw size={12} />
+                恢复默认
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Filter Bar */}
+        <div className="db-filters">
+          <div className="input-wrap">
+            <Search size={13} className="input-icon" />
+            <input
+              type="text"
+              className="input"
+              placeholder="搜索代码、名称、涨停原因、概念..."
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+
+          <select
+            className="select"
+            value={sectorFilter}
+            onChange={(e) => onSectorFilterChange(e.target.value)}
+            aria-label="按板块筛选"
+          >
+            <option value="">全部板块</option>
+            {sectors.map((s) => (
+              <option key={s.sector} value={s.sector}>
+                {s.sector} ({s.total_score}/25)
+              </option>
+            ))}
+            <option value="__unmatched__">未命中主线</option>
+          </select>
+
+          <select
+            className="select"
+            value={minBoards}
+            onChange={(e) => setMinBoards(Number(e.target.value))}
+            aria-label="最低板数筛选"
+          >
+            <option value={0}>全部板数</option>
+            <option value={2}>最高 &gt;= 2板</option>
+            <option value={3}>最高 &gt;= 3板</option>
+            <option value={4}>最高 &gt;= 4板</option>
+          </select>
+
+          <button
+            type="button"
+            className={`btn ${hideHighRisk ? 'btn-primary' : ''}`}
+            onClick={() => setHideHighRisk((v) => !v)}
+            title="过滤掉 3 板及以上或高位预警标的，专注低位潜力"
+          >
+            <ShieldCheck size={12} />
+            隐藏高位预警
+          </button>
+
+          {dateFilter && (
+            <span className="tag tag-blue" style={{ gap: 5, padding: '2px 7px' }}>
+              <Filter size={11} />
+              涨停日: {dateFilter}
+              <button
+                type="button"
+                onClick={() => onDateFilterChange('')}
+                style={{ border: 'none', background: 'transparent', padding: 0, cursor: 'pointer', display: 'inline-flex' }}
+                aria-label="清除日期筛选"
+              >
+                <X size={11} />
+              </button>
+            </span>
+          )}
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => {
+                setView('all');
+                setQuery('');
+                onSectorFilterChange('');
+                onDateFilterChange('');
+                setMinBoards(0);
+                setHideHighRisk(false);
+              }}
+            >
+              <X size={12} />
+              重置筛选
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Main Dense Table */}
+      <div className="table-wrap" style={{ maxHeight: 620, overflowY: 'auto' }}>
+        <table className="notion-table">
+          <thead>
+            <tr>
+              <th className="sortable" onClick={() => handleSort('rank')} style={{ width: 52 }}>
+                <span className="th-inner">排名 {renderSortIcon('rank')}</span>
+              </th>
+              <th style={{ minWidth: 126 }}>股票</th>
+              <th className="sortable text-right" onClick={() => handleSort('finalScore')} style={{ width: 92 }}>
+                <span className="th-inner">{isCustomWeights ? '试算分' : '综合分'} {renderSortIcon('finalScore')}</span>
+              </th>
+              <th className="sortable text-right" onClick={() => handleSort('momentumScore')} style={{ width: 64 }}>
+                <span className="th-inner">动量 {renderSortIcon('momentumScore')}</span>
+              </th>
+              <th className="sortable text-right" onClick={() => handleSort('newsScore')} style={{ width: 64 }}>
+                <span className="th-inner">资讯 {renderSortIcon('newsScore')}</span>
+              </th>
+              <th className="sortable text-right" onClick={() => handleSort('activityScore')} style={{ width: 64 }}>
+                <span className="th-inner">活跃 {renderSortIcon('activityScore')}</span>
+              </th>
+              <th style={{ width: 82 }} title="近 5 根日 K">
+                <span className="th-inner">日K</span>
+              </th>
+              <th style={{ width: 82 }} title="近 5 根周 K">
+                <span className="th-inner">周K</span>
+              </th>
+              <th style={{ width: 82 }} title="近 5 根月 K">
+                <span className="th-inner">月K</span>
+              </th>
+              <th className="sortable text-right" onClick={() => handleSort('bullBearEdge')} style={{ width: 78 }}>
+                <span className="th-inner">净优势 {renderSortIcon('bullBearEdge')}</span>
+              </th>
+              <th style={{ minWidth: 162 }}>命中板块 &amp; 定位</th>
+              <th style={{ minWidth: 112 }}>位置 / 风险</th>
+              <th className="sortable text-right" onClick={() => handleSort('maxBoardCount')} style={{ width: 78 }}>
+                <span className="th-inner">板数/次 {renderSortIcon('maxBoardCount')}</span>
+              </th>
+              <th className="sortable text-right" onClick={() => handleSort('latestLimitUpDate')} style={{ width: 66 }}>
+                <span className="th-inner">最近 {renderSortIcon('latestLimitUpDate')}</span>
+              </th>
+              <th style={{ minWidth: 200 }}>涨停原因</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filteredPicks.length === 0 ? (
+              <tr>
+                <td colSpan={15} style={{ textAlign: 'center', padding: '28px 12px', color: 'var(--text-muted)' }}>
+                  没有符合当前筛选条件的标的
+                </td>
+              </tr>
+            ) : (
+              filteredPicks.map((p) => {
+                const displayScore = computeScore(p);
+                const isSelected = selectedCode === p.code;
+                const isLeader = p.matchedSector?.isDirectLeader || p.tags.includes('报告点名龙头');
+                const hasAvoidTag = p.tags.includes('含规避题材');
+                return (
+                  <tr
+                    key={p.code}
+                    className={`clickable-row ${isSelected ? 'selected-row' : ''}`}
+                    onClick={() => onSelectPick(p)}
+                  >
+                    <td className="mono" style={{ color: 'var(--text-muted)' }}>
+                      #{p.rank}
+                    </td>
+                    <td>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <span style={{ fontWeight: 600 }}>{p.name}</span>
+                        {isLeader && (
+                          <span
+                            className="tag tag-blue"
+                            style={{ padding: '0 4px', fontSize: 10 }}
+                            title="报告点名龙头"
+                          >
+                            <Crown size={9} />
+                            龙头
+                          </span>
+                        )}
+                      </div>
+                      <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                        {p.code}
+                      </div>
+                    </td>
+                    <td className="text-right">
+                      <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', gap: 3 }}>
+                        <span className="mono" style={{ fontWeight: 700, fontSize: 12.5 }}>
+                          {displayScore.toFixed(1)}
+                        </span>
+                        <div className="score-bar-track">
+                          <div
+                            className="score-bar-fill"
+                            style={{
+                              width: `${Math.min(100, Math.max(0, displayScore))}%`,
+                              background:
+                                p.tier === '主攻'
+                                  ? '#2f7d4d'
+                                  : p.tier === '观察'
+                                    ? '#d9730d'
+                                    : p.tier === '规避'
+                                      ? '#df5452'
+                                      : '#787774',
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </td>
+                    <td className="text-right mono" style={{ color: p.momentumScore >= 80 ? 'var(--tag-green-fg)' : undefined, fontWeight: p.momentumScore >= 80 ? 600 : 400 }}>
+                      {p.momentumScore.toFixed(1)}
+                    </td>
+                    <td className="text-right mono">{p.newsScore.toFixed(0)}</td>
+                    <td className="text-right mono">{p.activityScore.toFixed(0)}</td>
+                    <td>
+                      <MiniKline bars={p.klines?.day} label="日" />
+                    </td>
+                    <td>
+                      <MiniKline bars={p.klines?.week} label="周" />
+                    </td>
+                    <td>
+                      <MiniKline bars={p.klines?.month} label="月" />
+                    </td>
+                    <td
+                      className="text-right mono"
+                      style={{
+                        color: p.bullBearEdge >= 0.5 ? 'var(--tag-green-fg)' : 'var(--text-secondary)',
+                      }}
+                    >
+                      {formatPct(p.bullBearEdge, 1)}
+                    </td>
+                    <td>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                        <span className={getTierTagClass(p.tier as Tier)}>
+                          <span className="tag-dot" />
+                          {p.tier}
+                        </span>
+                        <span style={{ fontSize: 11.5, color: 'var(--text-primary)' }}>
+                          {p.matchedSector?.sector ?? '未命中主线'}
+                        </span>
+                        {hasAvoidTag && (
+                          <span className="tag tag-red" style={{ padding: '0 4px', fontSize: 10 }}>
+                            含规避
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td>
+                      <div
+                        style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}
+                        title={p.riskReasons?.join('；') || undefined}
+                      >
+                        {p.positionStage && (
+                          <span className={getPositionStageTagClass(p.positionStage)}>
+                            {p.positionStage}
+                          </span>
+                        )}
+                        {(p.riskPenalty ?? 0) > 0 && (
+                          <span className="mono" style={{ fontSize: 11, color: 'var(--tag-red-fg)', fontWeight: 600 }}>
+                            -{p.riskPenalty!.toFixed(1)}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="text-right mono">
+                      <span style={{ fontWeight: p.maxBoardCount >= 3 ? 600 : 400 }}>
+                        {p.maxBoardCount}板
+                      </span>
+                      <span style={{ color: 'var(--text-muted)' }}>/{p.limitUpCount}次</span>
+                    </td>
+                    <td className="text-right mono" style={{ color: 'var(--text-secondary)' }}>
+                      {formatShortDate(p.latestLimitUpDate)}
+                    </td>
+                    <td>
+                      <div className="reason-cell" title={p.latestReason}>
+                        {p.latestReason || '-'}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};

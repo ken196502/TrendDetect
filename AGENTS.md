@@ -1,0 +1,51 @@
+# AGENTS.md
+
+## 项目概览
+
+TrendDetect：A 股涨停趋势检测与轮动分析工具。
+
+- **CLI 工具链**（`src/`，tsx + TypeScript，Node 24）：同花顺涨停数据同步 → SQLite（`node:sqlite`）→ 腾讯日/周/月 K 线动量计算 → LLM 资讯评估 → 生成周度潜力榜单。
+- **Dashboard**（`dashboard/`，Vite 6 + React 19 + lucide-react）：读取 `output/weekly-picks.json` 展示总览/板块轮动/宏观分析/潜力榜单。
+- **数据流**：`src/jqka.ts`（同花顺涨停池）→ `src/sqlite.ts`（node:sqlite）→ `src/tencent.ts`（腾讯 K 线）→ `src/momentum-service.ts`（动量）→ `src/build_prompt.ts`（东方财富快照/快讯 + gate.io BTC）→ `src/report-service.ts`（LLM 评估）→ `src/weekly-picks.ts`（合成榜单）→ `output/*.json|csv`。
+- 所有产物文件写入 `output/`（已被 .gitignore 忽略）。
+
+## 构建与运行命令
+
+```bash
+pnpm install                      # 根目录依赖（tsx/typescript/coze-coding-dev-sdk）
+pnpm -C dashboard install         # dashboard 依赖（vite/react）
+pnpm -C dashboard run build       # tsc -b && vite build → dashboard/dist
+pnpm preview                      # 生产预览（vite preview，读 DEPLOY_RUN_PORT，含 API 中间件）
+pnpm dev                          # dashboard 开发模式（vite dev，HMR）
+
+pnpm start                        # 涨停同步 + 连板统计（cli.ts）
+pnpm momentum                     # 动量扫描（momentum-cli.ts）
+pnpm report                       # LLM 资讯评估（report.ts）
+pnpm weekly-picks                 # 完整周度榜单流水线（weekly-picks-cli.ts）
+```
+
+## 沙箱部署要点
+
+- `.coze`：`[dev]/[deploy]` 的 build 为双目录 install + dashboard build；run 为 `pnpm preview`。
+- `dashboard/vite.config.ts`：端口读 `process.env.DEPLOY_RUN_PORT`，host `0.0.0.0`，`strictPort`/`allowedHosts` 已适配沙箱代理。
+- **API 由 Vite 插件中间件提供**（`vite.config.ts` 的 `weeklyPicksApiPlugin`），dev 与 preview 模式均生效：
+  - `GET /api/weekly-picks`：读 `output/weekly-picks.json`，附加 `_meta`（更新时间/行数）
+  - `GET /api/weekly-picks.csv`：CSV 榜单，`?download=1` 触发附件下载
+- LLM 调用（`src/report-service.ts` 的 `callOpenAICompatibleLlm`）：
+  1. `.env` 配置 `BASE_URL`/`API_KEY`/`LLM_MODEL` → 走 OpenAI 兼容接口（上游原行为，参考 `.env.example`）
+  2. 未配置 → 回退沙箱内置 LLM（`coze-coding-dev-sdk`，仅限后端）
+- 数据刷新：重新运行 `pnpm weekly-picks -- --days 5 --report-days 10`（约 1–3 分钟），preview 模式下接口实时读盘，无需重启。
+
+## 代码风格
+
+- TypeScript + ESM（`"type": "module"`），import 带显式 `.ts` 后缀。
+- 参数解析用 `node:util` 的 `parseArgs`；文件 IO 优先 `node:fs/promises`。
+- 中文注释与终端输出；错误信息保留中文上下文。
+- SQLite 用 Node 24 内置 `node:sqlite`（`DatabaseSync`），无原生依赖。
+- 评分/排名等算术由程序侧完成，LLM 仅输出结构化 JSON（`src/evaluation.ts` 定义 Schema 与校验）。
+
+## 常见问题
+
+- 页面提示「weekly-picks.json 不存在」：先运行 `pnpm weekly-picks` 生成数据。
+- 「隔夜行情快照 抓取失败: fetch failed」：东方财富接口偶发不可达，属非致命容错，榜单仍会生成。
+- 动量候选池为空：确认 SQLite 已同步（去掉 `--skip-sync`）。
