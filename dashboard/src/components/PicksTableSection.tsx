@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { Tier, WeeklyPick, WeeklyPicksData } from '../types';
 import { MiniKline } from './MiniKline';
+import { csvDownloadUrl } from '../utils/dataSource';
 import {
   exportFilteredPicksCsv,
   formatPct,
@@ -210,9 +211,10 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
             导出当前 ({filteredPicks.length})
           </button>
           <a
-            href="/api/weekly-picks.csv?download=1"
+            href={csvDownloadUrl()}
             className="btn"
-            title="直接下载后端 output/weekly-picks.csv"
+            download
+            title="直接下载榜单原始 CSV"
           >
             <FileSpreadsheet size={12} />
             原始 CSV

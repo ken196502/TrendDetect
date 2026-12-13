@@ -1,0 +1,13 @@
+{
+  "name": "trenddetect-dashboard",
+  "installCommand": "npm --prefix dashboard install",
+  "buildCommand": "npm --prefix dashboard run build",
+  "outputDirectory": "./dashboard/dist",
+  "nodeVersion": "22.11.0",
+  "caches": [
+    {
+      "source": "/data/*",
+      "cacheTtl": 0
+    }
+  ]
+}

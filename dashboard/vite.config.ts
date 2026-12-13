@@ -107,8 +107,32 @@ function weeklyPicksApiPlugin(): Plugin {
   };
 }
 
+/**
+ * 纯静态托管（EdgeOne Pages 等）没有 /api 中间件，
+ * 构建时把榜单数据复制到 dist/data/，前端按静态文件读取。
+ */
+function weeklyPicksStaticAssetsPlugin(): Plugin {
+  return {
+    name: 'weekly-picks-static-assets',
+    apply: 'build',
+    writeBundle(options) {
+      const outDir = path.resolve(options.dir ?? path.join(__dirname, 'dist'));
+      const dataDir = path.join(outDir, 'data');
+      fs.mkdirSync(dataDir, { recursive: true });
+      for (const file of ['weekly-picks.json', 'weekly-picks.csv']) {
+        const src = path.join(OUTPUT_DIR, file);
+        if (!fs.existsSync(src)) {
+          console.warn(`[weekly-picks] 未找到 ${src}，静态站点将没有榜单数据`);
+          continue;
+        }
+        fs.copyFileSync(src, path.join(dataDir, file));
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), weeklyPicksApiPlugin()],
+  plugins: [react(), weeklyPicksApiPlugin(), weeklyPicksStaticAssetsPlugin()],
   server: {
     port: Number(process.env.DEPLOY_RUN_PORT) || 5173,
     strictPort: Boolean(process.env.DEPLOY_RUN_PORT),

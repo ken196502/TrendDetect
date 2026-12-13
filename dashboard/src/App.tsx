@@ -14,6 +14,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import type { WeeklyPick, WeeklyPicksData } from './types';
+import { csvDownloadUrl, fetchWeeklyPicks } from './utils/dataSource';
 import { formatDateTime, getSectorTier } from './utils/format';
 import { RotationSection } from './components/RotationSection';
 import { AnalysisSection } from './components/AnalysisSection';
@@ -46,12 +47,7 @@ export const App: React.FC = () => {
   const fetchData = React.useCallback(async (isManual = false) => {
     try {
       if (isManual) setRefreshing(true);
-      const res = await fetch('/api/weekly-picks', { cache: 'no-store' });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || `HTTP ${res.status}`);
-      }
-      const json: WeeklyPicksData = await res.json();
+      const json = await fetchWeeklyPicks();
       setData(json);
       setError(null);
     } catch (err) {
@@ -282,7 +278,7 @@ export const App: React.FC = () => {
               <RefreshCw size={12} />
               {refreshing ? '刷新中' : '刷新'}
             </button>
-            <a href="/api/weekly-picks.csv?download=1" className="btn">
+            <a href={csvDownloadUrl()} className="btn" download>
               <Download size={12} />
               CSV
             </a>

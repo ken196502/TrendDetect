@@ -41,6 +41,15 @@ pnpm weekly-picks                 # 完整周度榜单流水线（weekly-picks-c
 - 数据刷新：重新运行 `pnpm weekly-picks -- --days 5 --report-days 10`（约 1–3 分钟），preview 模式下接口实时读盘，无需重启。
 - **生产部署数据**：`output/weekly-picks.json` 与 `output/weekly-picks.csv` 已纳入 git 追踪（.gitignore 白名单），随部署包上传；其余产物（momentum.json/report.json/db）不进包。更新数据后需重新提交这两个文件并重新部署。
 
+## 双部署形态（Coze + EdgeOne Pages）
+
+前端同一套代码适配两种运行环境，数据源由 `dashboard/src/utils/dataSource.ts` 自动选择：
+
+- **Coze / veFaaS（动态）**：`node dashboard/server.mjs` 提供 `/api/weekly-picks`，前端优先走 API，CSV 链接为 `/api/weekly-picks.csv?download=1`。
+- **EdgeOne Pages（纯静态）**：`edgeone.json` 配置 install/build/outputDirectory；构建时 `weeklyPicksStaticAssetsPlugin` 把 `output/weekly-picks.json|csv` 复制到 `dashboard/dist/data/`；前端在 `/api` 不可用时自动回退 `/data/weekly-picks.json`，CSV 链接切为 `/data/weekly-picks.csv`。
+- EdgeOne 控制台建项目时：仓库根目录、构建产物 `dashboard/dist`、Node 22.11.0；构建命令与输出目录已由 `edgeone.json` 声明。
+- 静态托管更新数据 = 重新跑流水线 → 提交 `output/weekly-picks.json|csv` → 平台重新构建。
+
 ## 代码风格
 
 - TypeScript + ESM（`"type": "module"`），import 带显式 `.ts` 后缀。
