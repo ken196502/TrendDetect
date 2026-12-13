@@ -1,7 +1,7 @@
 {
   "name": "trenddetect-dashboard",
-  "installCommand": "npm --prefix dashboard install",
-  "buildCommand": "npm --prefix dashboard run build",
+  "installCommand": "npm install --include=dev --no-audit --no-fund && npm --prefix dashboard install --include=dev --no-audit --no-fund",
+  "buildCommand": "NODE_OPTIONS=--experimental-sqlite ./node_modules/.bin/tsx src/weekly-picks-cli.ts --days 5 --report-days 10 && npm --prefix dashboard run build",
   "outputDirectory": "./dashboard/dist",
   "nodeVersion": "22.11.0",
   "caches": [
