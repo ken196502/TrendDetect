@@ -39,6 +39,7 @@ pnpm weekly-picks                 # 完整周度榜单流水线（weekly-picks-c
   1. `.env` 配置 `BASE_URL`/`API_KEY`/`LLM_MODEL` → 走 OpenAI 兼容接口（上游原行为，参考 `.env.example`）
   2. 未配置 → 回退沙箱内置 LLM（`coze-coding-dev-sdk`，仅限后端）
 - 数据刷新：重新运行 `pnpm weekly-picks -- --days 5 --report-days 10`（约 1–3 分钟），preview 模式下接口实时读盘，无需重启。
+- **生产部署数据**：`output/weekly-picks.json` 与 `output/weekly-picks.csv` 已纳入 git 追踪（.gitignore 白名单），随部署包上传；其余产物（momentum.json/report.json/db）不进包。更新数据后需重新提交这两个文件并重新部署。
 
 ## 代码风格
 
@@ -50,6 +51,6 @@ pnpm weekly-picks                 # 完整周度榜单流水线（weekly-picks-c
 
 ## 常见问题
 
-- 页面提示「weekly-picks.json 不存在」：先运行 `pnpm weekly-picks` 生成数据。
+- 页面提示「weekly-picks.json 不存在」：沙箱内先运行 `pnpm weekly-picks` 生成数据；生产环境则确认这两个榜单文件已提交并重新部署（生产为只读运行时，无法现场跑流水线）。
 - 「隔夜行情快照 抓取失败: fetch failed」：东方财富接口偶发不可达，属非致命容错，榜单仍会生成。
 - 动量候选池为空：确认 SQLite 已同步（去掉 `--skip-sync`）。

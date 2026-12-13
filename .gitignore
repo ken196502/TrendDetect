@@ -34,8 +34,10 @@ storybook-static
 .ruff_cache/
 .tox/
 
-# TrendDetect 生成数据与数据库
-output
+# TrendDetect 生成数据：榜单两文件纳入部署包（生产环境只读），其余产物忽略
+output/*
+!output/weekly-picks.json
+!output/weekly-picks.csv
 *.db
 .screenshots
 *.tsbuildinfo
