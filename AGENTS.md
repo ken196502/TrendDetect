@@ -50,6 +50,7 @@ pnpm weekly-picks                 # 完整周度榜单流水线（weekly-picks-c
 - EdgeOne 控制台建项目时：仓库根目录、构建产物 `dashboard/dist`、Node 22.11.0；构建命令与输出目录已由 `edgeone.json` 声明。
 - **EdgeOne 构建阶段生成数据（零数据 commit）**：`edgeone.json` 的 `installCommand` 同时装根目录与 dashboard 依赖，`buildCommand` 先跑 `tsx src/weekly-picks-cli.ts --days 5 --report-days 10` 再 `dashboard build`；Node 22 需 `NODE_OPTIONS=--experimental-sqlite`（`node:sqlite` 在 22.x 仍为实验特性）。构建环境的 SQLite 每次从零同步最近 10 个交易日，`output/weekly-picks.json|csv` 由流水线现场覆盖后复制进 `dist/data/`。
 - 构建阶段需要 EdgeOne 项目环境变量 `BASE_URL`/`API_KEY`/`LLM_MODEL`（否则回退 `coze-coding-dev-sdk`，构建环境不可用）。
+- **双区域部署（国内生成 + 国际托管）**：国内项目构建末尾用 `npx edgeone pages deploy dashboard/dist -n $EDGEONE_INTL_PROJECT -t $EDGEONE_API_TOKEN` 把产物推到 EdgeOne 国际版项目，拿到免备案的稳定域名；国际版项目只做 CLI 上传、不要接 Git 自动部署（否则境外节点重跑流水线抓不到行情）。缺这两个环境变量时该步骤自动跳过。
 - **每日更新**：EdgeOne 项目设置 → 部署钩子 → 新建（main 分支），得到免鉴权 POST URL；`.github/workflows/edgeone-daily-redeploy.yml` 定时（UTC 10:00 / 北京 18:00，周一至周五）POST 该钩子，或用本机 crontab 调用。仓库需配置 `secrets.EDGEONE_DEPLOY_HOOK`。
 
 ## 代码风格
