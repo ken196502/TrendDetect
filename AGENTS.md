@@ -26,9 +26,13 @@ pnpm weekly-picks                 # 完整周度榜单流水线（weekly-picks-c
 
 ## 沙箱部署要点
 
-- `.coze`：`[dev]/[deploy]` 的 build 为双目录 install + dashboard build；run 为 `pnpm preview`。
-- `dashboard/vite.config.ts`：端口读 `process.env.DEPLOY_RUN_PORT`，host `0.0.0.0`，`strictPort`/`allowedHosts` 已适配沙箱代理。
-- **API 由 Vite 插件中间件提供**（`vite.config.ts` 的 `weeklyPicksApiPlugin`），dev 与 preview 模式均生效：
+- `.coze`：`[dev]/[deploy]` 的 build 为双目录 install + dashboard build；run 为 `node dashboard/server.mjs`。
+- **生产服务器**（`dashboard/server.mjs`，零依赖纯 node:http）：
+  - 不加载 vite.config.ts，规避 veFaaS 只读/受限运行时下 `node_modules/.vite-temp` mkdir 失败问题；
+  - 复刻 weeklyPicksApiPlugin 的 API 语义 + dist 静态服务 + SPA fallback + 路径穿越防护；
+  - 端口读 `process.env.DEPLOY_RUN_PORT`，host `0.0.0.0`；带 hash 的 assets 长缓存。
+- `dashboard/vite.config.ts`：端口读 `process.env.DEPLOY_RUN_PORT`，host `0.0.0.0`，`strictPort`/`allowedHosts` 已适配沙箱代理（`vite preview` / `vite dev` 手动预览时生效）。
+- **API 由 Vite 插件中间件提供**（`vite.config.ts` 的 `weeklyPicksApiPlugin`，dev 模式生效；生产环境由 `dashboard/server.mjs` 提供等价实现）：
   - `GET /api/weekly-picks`：读 `output/weekly-picks.json`，附加 `_meta`（更新时间/行数）
   - `GET /api/weekly-picks.csv`：CSV 榜单，`?download=1` 触发附件下载
 - LLM 调用（`src/report-service.ts` 的 `callOpenAICompatibleLlm`）：
