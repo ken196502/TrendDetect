@@ -19,9 +19,12 @@ import { MiniKline } from './MiniKline';
 import { csvDownloadUrl } from '../utils/dataSource';
 import {
   exportFilteredPicksCsv,
+  formatNetAmtWan,
   formatPct,
   formatShortDate,
+  getControlLevelTagClass,
   getPositionStageTagClass,
+  getSectorMaxScore,
   getTierTagClass,
   getXueqiuStockUrl,
 } from '../utils/format';
@@ -34,6 +37,7 @@ type SortKey =
   | 'momentumScore'
   | 'newsScore'
   | 'activityScore'
+  | 'lhbControlScore'
   | 'bullBearEdge'
   | 'maxBoardCount'
   | 'limitUpCount'
@@ -134,7 +138,7 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
       if (hideHighRisk && (p.positionStage === '高位预警' || p.maxBoardCount >= 3)) return false;
 
       if (q) {
-        const hay = `${p.code} ${p.name} ${p.latestReason} ${p.latestSectors} ${p.matchedSector?.sector ?? ''} ${p.tags.join(' ')}`.toLowerCase();
+        const hay = `${p.code} ${p.name} ${p.latestReason} ${p.latestSectors} ${p.matchedSector?.sector ?? ''} ${p.lhbControl?.latestSignalTag ?? ''} ${p.lhbControl?.controlLevel ?? ''} ${p.tags.join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
 
@@ -148,6 +152,9 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
       if (sortKey === 'finalScore') {
         va = computeScore(a);
         vb = computeScore(b);
+      } else if (sortKey === 'lhbControlScore') {
+        va = a.lhbControl?.controlScore ?? -1;
+        vb = b.lhbControl?.controlScore ?? -1;
       } else {
         va = a[sortKey];
         vb = b[sortKey];
@@ -314,7 +321,7 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
             <option value="">全部板块</option>
             {sectors.map((s) => (
               <option key={s.sector} value={s.sector}>
-                {s.sector} ({s.total_score}/25)
+                {s.sector} ({s.total_score}/{getSectorMaxScore(s.scores)})
               </option>
             ))}
             <option value="__unmatched__">未命中主线</option>
@@ -411,6 +418,14 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
                 <span className="th-inner">净优势 {renderSortIcon('bullBearEdge')}</span>
               </th>
               <th style={{ minWidth: 162 }}>命中板块 &amp; 定位</th>
+              <th
+                className="sortable"
+                onClick={() => handleSort('lhbControlScore')}
+                style={{ minWidth: 132 }}
+                title="基于东方财富龙虎榜解读列清洗评判的主力控盘度"
+              >
+                <span className="th-inner">龙虎榜控盘 {renderSortIcon('lhbControlScore')}</span>
+              </th>
               <th style={{ minWidth: 112 }}>位置 / 风险</th>
               <th className="sortable text-right" onClick={() => handleSort('maxBoardCount')} style={{ width: 78 }}>
                 <span className="th-inner">板数/次 {renderSortIcon('maxBoardCount')}</span>
@@ -424,7 +439,7 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
           <tbody>
             {filteredPicks.length === 0 ? (
               <tr>
-                <td colSpan={15} style={{ textAlign: 'center', padding: '28px 12px', color: 'var(--text-muted)' }}>
+                <td colSpan={16} style={{ textAlign: 'center', padding: '28px 12px', color: 'var(--text-muted)' }}>
                   没有符合当前筛选条件的标的
                 </td>
               </tr>
@@ -536,6 +551,37 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
                           </span>
                         )}
                       </div>
+                    </td>
+                    <td>
+                      {p.lhbControl ? (
+                        <div
+                          style={{ display: 'flex', flexDirection: 'column', gap: 2 }}
+                          title={`解读: ${p.lhbControl.latestExplain} | 累计净买: ${formatNetAmtWan(p.lhbControl.totalNetAmtWan)} | 上榜 ${p.lhbControl.appearances} 次${p.lhbControl.note ? ` | ${p.lhbControl.note}` : ''}`}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                            <span className={getControlLevelTagClass(p.lhbControl.controlLevel)}>
+                              {p.lhbControl.controlLevel}
+                            </span>
+                            <span className="mono" style={{ fontSize: 11, fontWeight: 600 }}>
+                              {p.lhbControl.controlScore.toFixed(0)}
+                            </span>
+                          </div>
+                          <div
+                            style={{
+                              fontSize: 10.5,
+                              color: 'var(--text-muted)',
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              maxWidth: 136,
+                            }}
+                          >
+                            {p.lhbControl.latestSignalTag} · {formatNetAmtWan(p.lhbControl.totalNetAmtWan)}
+                          </div>
+                        </div>
+                      ) : (
+                        <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>未上榜</span>
+                      )}
                     </td>
                     <td>
                       <div

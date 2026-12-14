@@ -2,6 +2,7 @@ import type {
   EvaluationReport,
   SectorEvaluation,
 } from "./evaluation.ts";
+import { formatNetAmtWan, type StockLhbControl } from "./eastmoney-lhb.ts";
 import type { TrendDirection, PeriodMomentum } from "./momentum.ts";
 import type { StockMomentumRecord } from "./momentum-service.ts";
 
@@ -66,6 +67,8 @@ export interface WeeklyPickItem {
   allMatchedSectors: string[];
   tier: SectorTier;
   tags: string[];
+  /** 东方财富龙虎榜解读清洗与主力控盘度评估（窗口内未上榜为 null） */
+  lhbControl?: StockLhbControl | null;
 }
 
 export interface WeeklyPicksOptions {
@@ -252,14 +255,28 @@ function scoreSectorMatch(
   isDirectLeader: boolean,
   maxBoardCount: number,
 ): number {
-  // 周度持续性加权：提高行业前景(30%)与政策支持(25%)占比，弱化纯情绪博弈
-  const s = sector.scores;
-  const weightedDim =
-    s.industry_outlook.score * 0.3 +
-    s.policy_support.score * 0.25 +
-    s.macro_support.score * 0.2 +
-    s.theme_freshness.score * 0.15 +
-    s.capital_control.score * 0.1;
+  // 周度持续性 8 维加权：重点倾斜产业朝阳度(18%)、题材宏大度(16%)、替代前景(15%)、政策支持(13%)与主力控盘度(12%)
+  // 兼容历史 5/7 维 report.json（缺失维度按已存在维度权重自动归一化）
+  const s = sector.scores as Partial<SectorEvaluation["scores"]>;
+  const entries: Array<[number | undefined, number]> = [
+    [s.industry_outlook?.score, 0.18],
+    [s.theme_grandeur?.score, 0.16],
+    [s.substitution_prospect?.score, 0.15],
+    [s.policy_support?.score, 0.13],
+    [s.main_force_control?.score, 0.12],
+    [s.macro_support?.score, 0.1],
+    [s.theme_freshness?.score, 0.08],
+    [s.capital_control?.score, 0.08],
+  ];
+  let weightedSum = 0;
+  let weightTotal = 0;
+  for (const [score, weight] of entries) {
+    if (typeof score === "number" && Number.isFinite(score)) {
+      weightedSum += score * weight;
+      weightTotal += weight;
+    }
+  }
+  const weightedDim = weightTotal > 0 ? weightedSum / weightTotal : 0;
   const base = (weightedDim / 5) * 100;
   const tierAdj = tier === "主攻" ? 8 : tier === "规避" ? -25 : 0;
   // 仅对低位(<=2板)点名标的给予小幅加分，避免对高位连板龙头二次追高加权
@@ -460,6 +477,7 @@ function computeRiskAssessment(
   matchedSector: MatchedSectorInfo | null,
   aShareCycle: string,
   recentTopDates: Set<string>,
+  lhbControl?: StockLhbControl | null,
 ): {
   riskPenalty: number;
   riskReasons: string[];
@@ -495,12 +513,27 @@ function computeRiskAssessment(
     reasons.push(`近2周${count}次涨停短期过热`);
   }
 
-  // 3. 退潮期纯情绪题材折价（行业前景评分 <= 3）
-  const industryScore = matchedSector?.dimensionScores?.industry_outlook?.score;
-  if (isReceding && industryScore !== undefined && industryScore <= 3) {
+  // 3. 退潮期纯情绪题材折价（行业前景 <= 3 且缺乏宏大产业/强替代逻辑支撑）
+  const dimScores = matchedSector?.dimensionScores;
+  const industryScore = dimScores?.industry_outlook?.score;
+  const grandeurScore = dimScores?.theme_grandeur?.score ?? 0;
+  const substitutionScore = dimScores?.substitution_prospect?.score ?? 0;
+  const hasHardThemeSupport = grandeurScore >= 4 || substitutionScore >= 4;
+  if (isReceding && industryScore !== undefined && industryScore <= 3 && !hasHardThemeSupport) {
     const emotionPenalty = boards >= 2 ? 7 : 3;
     penalty += emotionPenalty;
     reasons.push(`退潮期弱产业逻辑(前景${industryScore}/5)情绪退潮风险`);
+  }
+
+  // 3.5 龙虎榜主力控盘风控（清洗识别拉萨散户接盘或机构/主力集中派发）
+  if (lhbControl) {
+    if (lhbControl.latestSignalType === "lhasa_buy") {
+      penalty += 3;
+      reasons.push(`龙虎榜${lhbControl.latestSignalTag}(控盘${lhbControl.controlScore}分)筹码偏散`);
+    } else if (lhbControl.controlLevel === "主力派发") {
+      penalty += 5;
+      reasons.push(`龙虎榜${lhbControl.latestSignalTag}(净${formatNetAmtWan(lhbControl.totalNetAmtWan)})主力派发风险`);
+    }
   }
 
   // 4. 判定位置阶段
@@ -544,6 +577,7 @@ export function buildWeeklyPicks(
   momentumRecords: StockMomentumRecord[],
   evaluation: EvaluationReport,
   opts: WeeklyPicksOptions = {},
+  lhbByStock?: Map<string, StockLhbControl>,
 ): WeeklyPicksReport {
   const direction = opts.direction ?? "bull";
   const onlyMatched = opts.onlyMatched ?? false;
@@ -609,12 +643,14 @@ export function buildWeeklyPicks(
     if (onlyMatched && !match.best) continue;
     if (excludeAvoid && match.tier === "规避") continue;
 
+    const lhbControl = lhbByStock?.get(r.stock.code) ?? null;
     const activityScore = computeActivityScore(r, recentTopDates);
     const { riskPenalty, riskReasons, positionStage } = computeRiskAssessment(
       r,
       match.best,
       evaluation.global_market.a_share_cycle,
       recentTopDates,
+      lhbControl,
     );
     const rawFinalScore =
       momentumScore * momentumWeight +
@@ -630,6 +666,12 @@ export function buildWeeklyPicks(
     if (match.hasAvoidReason && match.tier !== "规避") tags.push("含规避题材");
     if (match.best?.isDirectLeader) {
       tags.push(r.stock.maxBoardCount >= 3 ? "高位龙头(防分歧)" : "报告点名龙头");
+    }
+    if (lhbControl) {
+      if (lhbControl.controlLevel === "强控盘") tags.push("龙虎榜强控盘");
+      if (lhbControl.latestSignalType === "multi_inst_buy") tags.push("多机构买入");
+      if (lhbControl.latestSignalType === "lhasa_buy") tags.push("拉萨散户接盘");
+      if (lhbControl.controlLevel === "主力派发") tags.push("龙虎榜主力派发");
     }
     if (momentumScore >= 80) tags.push("多头动量前20%");
     if (r.stock.maxBoardCount >= 2) tags.push(`最高${r.stock.maxBoardCount}板`);
@@ -668,6 +710,7 @@ export function buildWeeklyPicks(
       allMatchedSectors: match.allMatched,
       tier: match.tier,
       tags,
+      lhbControl,
     });
   }
 
@@ -742,7 +785,10 @@ export function toWeeklyPicksCsv(picks: WeeklyPickItem[]): string {
     "月多头(%)",
     "命中板块",
     "板块定位",
-    "板块5维总分",
+    "板块总分",
+    "龙虎榜控盘分",
+    "龙虎榜控盘等级",
+    "龙虎榜解读",
     "标签",
     "近2周涨停次数",
     "最高板数",
@@ -771,7 +817,14 @@ export function toWeeklyPicksCsv(picks: WeeklyPickItem[]): string {
         (p.monthBull * 100).toFixed(2),
         p.matchedSector?.sector ?? "",
         p.tier,
-        p.matchedSector ? `${p.matchedSector.totalScore}/25` : "",
+        p.matchedSector
+          ? `${p.matchedSector.totalScore}/${Math.max(1, Object.keys(p.matchedSector.dimensionScores ?? {}).length) * 5}`
+          : "",
+        p.lhbControl ? p.lhbControl.controlScore.toFixed(1) : "",
+        p.lhbControl ? p.lhbControl.controlLevel : "",
+        p.lhbControl
+          ? `${p.lhbControl.latestSignalTag}(净${formatNetAmtWan(p.lhbControl.totalNetAmtWan)})`
+          : "",
         p.tags.join(" | "),
         String(p.limitUpCount),
         String(p.maxBoardCount),

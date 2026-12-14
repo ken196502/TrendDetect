@@ -8,7 +8,10 @@ export interface SectorDimensionScores {
   policy_support: DimensionScore;
   theme_freshness: DimensionScore;
   industry_outlook: DimensionScore;
+  theme_grandeur?: DimensionScore;
+  substitution_prospect?: DimensionScore;
   capital_control: DimensionScore;
+  main_force_control?: DimensionScore;
 }
 
 export interface SectorReport {
@@ -47,6 +50,23 @@ export interface Conclusion {
 
 export type Tier = '主攻' | '观察' | '规避' | '未命中';
 export type PositionStage = '低位蓄势' | '刚启动' | '中位接力' | '高位预警';
+export type ControlLevel = '强控盘' | '较强控盘' | '中性分歧' | '筹码发散' | '主力派发';
+
+export interface StockLhbControl {
+  appearances: number;
+  latestDate: string;
+  latestExplain: string;
+  latestSignalTag: string;
+  latestSignalType: string;
+  latestSuccessRate: number | null;
+  totalNetAmtWan: number;
+  latestNetRatio: number;
+  controlScore: number;
+  controlLevel: ControlLevel;
+  rating: 1 | 2 | 3 | 4 | 5;
+  note: string;
+  detailUrl: string;
+}
 
 export interface MatchedSectorInfo {
   sector: string;
@@ -104,6 +124,7 @@ export interface WeeklyPick {
   allMatchedSectors: string[];
   tier: Tier;
   tags: string[];
+  lhbControl?: StockLhbControl | null;
 }
 
 export interface ReferenceItem {

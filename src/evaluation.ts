@@ -44,7 +44,10 @@ export interface SectorScores {
   policy_support: DimensionScore;
   theme_freshness: DimensionScore;
   industry_outlook: DimensionScore;
+  theme_grandeur: DimensionScore;
+  substitution_prospect: DimensionScore;
   capital_control: DimensionScore;
+  main_force_control: DimensionScore;
 }
 
 export interface SectorEvaluation {
@@ -53,7 +56,7 @@ export interface SectorEvaluation {
   leaders_or_catalyst: string;
   scores: SectorScores;
   risk: string;
-  /** 以下两项由程序侧根据 5 维得分计算并排序，不依赖 LLM 算术 */
+  /** 以下两项由程序侧根据 8 维得分计算并排序，不依赖 LLM 算术 */
   total_score: number;
   average_score: number;
 }
@@ -84,8 +87,24 @@ export const DIMENSION_LABELS: Record<keyof SectorScores, string> = {
   policy_support: "政策支持度",
   theme_freshness: "题材新鲜度",
   industry_outlook: "产业朝阳度",
+  theme_grandeur: "题材宏大度",
+  substitution_prospect: "题材替代前景",
   capital_control: "主力控制度",
+  main_force_control: "主力控盘度",
 };
+
+export const DIMENSION_KEYS = [
+  "macro_support",
+  "policy_support",
+  "theme_freshness",
+  "industry_outlook",
+  "theme_grandeur",
+  "substitution_prospect",
+  "capital_control",
+  "main_force_control",
+] as const satisfies readonly (keyof SectorScores)[];
+
+export const MAX_SECTOR_TOTAL_SCORE = DIMENSION_KEYS.length * 5;
 
 /** 从 LLM 输出中提取 JSON 文本（兼容 ```json ... ``` 包裹及尾随逗号）。 */
 export function extractJsonText(raw: string): string {
@@ -161,7 +180,7 @@ function renumberStrings<T>(value: T, renumber: Map<number, number>): T {
 
 /**
  * 解析并校验 LLM 输出的 JSON：
- * 1. 程序侧汇总 5 维得分计算 total_score / average_score，并按总分降序赋予 rank；
+ * 1. 程序侧汇总 8 维得分计算 total_score / average_score，并按总分降序赋予 rank；
  * 2. 若传入 citations，则同步重排文本中的 [编号] 角标并生成 references 数组。
  */
 export function parseEvaluationJson(raw: string, citations: Citation[] = []): EvaluationReport {
@@ -221,16 +240,14 @@ export function parseEvaluationJson(raw: string, citations: Citation[] = []): Ev
       policy_support: parseDimension(sc.policy_support, `sectors[${i}].scores.policy_support`),
       theme_freshness: parseDimension(sc.theme_freshness, `sectors[${i}].scores.theme_freshness`),
       industry_outlook: parseDimension(sc.industry_outlook, `sectors[${i}].scores.industry_outlook`),
+      theme_grandeur: parseDimension(sc.theme_grandeur, `sectors[${i}].scores.theme_grandeur`),
+      substitution_prospect: parseDimension(sc.substitution_prospect, `sectors[${i}].scores.substitution_prospect`),
       capital_control: parseDimension(sc.capital_control, `sectors[${i}].scores.capital_control`),
+      main_force_control: parseDimension(sc.main_force_control, `sectors[${i}].scores.main_force_control`),
     };
 
-    const total_score =
-      scores.macro_support.score +
-      scores.policy_support.score +
-      scores.theme_freshness.score +
-      scores.industry_outlook.score +
-      scores.capital_control.score;
-    const average_score = Number((total_score / 5).toFixed(1));
+    const total_score = DIMENSION_KEYS.reduce((sum, key) => sum + scores[key].score, 0);
+    const average_score = Number((total_score / DIMENSION_KEYS.length).toFixed(1));
 
     return {
       rank: 0,

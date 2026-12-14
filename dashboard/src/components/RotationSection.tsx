@@ -10,9 +10,10 @@ import {
 } from 'lucide-react';
 import type { Tier, WeeklyPick, WeeklyPicksData } from '../types';
 import {
-  DIMENSION_KEYS,
   DIMENSION_LABELS,
   formatShortDate,
+  getActiveDimensionKeys,
+  getSectorMaxScore,
   getSectorTier,
   getTierTagClass,
   getXueqiuStockUrl,
@@ -28,6 +29,8 @@ export const RotationSection: React.FC<RotationSectionProps> = ({
   onFilterBySector,
 }) => {
   const { sectors, conclusion, picks } = data;
+  const activeDimKeys = React.useMemo(() => getActiveDimensionKeys(sectors), [sectors]);
+  const activeMaxScore = activeDimKeys.length * 5;
 
   // Compute per-sector stats from picks
   const sectorStats = React.useMemo(() => {
@@ -149,7 +152,7 @@ export const RotationSection: React.FC<RotationSectionProps> = ({
             主线轮动梯队
           </h2>
           <span className="section-subtitle">
-            按 5 维评分与资金共识划分三层定位，点击板块可联动筛选榜单
+            按 {activeDimKeys.length} 维评分与资金共识划分三层定位，点击板块可联动筛选榜单
           </span>
         </div>
 
@@ -204,7 +207,7 @@ export const RotationSection: React.FC<RotationSectionProps> = ({
                         </button>
                         {sec && (
                           <span className="mono" style={{ fontSize: 11.5, fontWeight: 600 }}>
-                            {sec.total_score}/25
+                            {sec.total_score}/{getSectorMaxScore(sec.scores)}
                           </span>
                         )}
                       </div>
@@ -346,15 +349,15 @@ export const RotationSection: React.FC<RotationSectionProps> = ({
         </div>
       </div>
 
-      {/* 5-Dimension Matrix + Board Height Distribution */}
+      {/* Dimension Matrix + Board Height Distribution */}
       <div className="section-block">
         <div className="section-heading">
           <h2 className="section-title">
             <Sparkles size={15} />
-            5 维评分对比与连板梯队分布
+            {activeDimKeys.length} 维评分对比与连板梯队分布
           </h2>
           <span className="section-subtitle">
-            单项满分 5 分、总分 25 分；右侧展示各板块 1板 / 2板 / 3板+ 结构
+            单项满分 5 分、总分 {activeMaxScore} 分；右侧展示各板块 1板 / 2板 / 3板+ 结构
           </span>
         </div>
 
@@ -365,7 +368,7 @@ export const RotationSection: React.FC<RotationSectionProps> = ({
                 <th style={{ width: 42 }}>排名</th>
                 <th>板块</th>
                 <th>定位</th>
-                {DIMENSION_KEYS.map((k) => (
+                {activeDimKeys.map((k) => (
                   <th key={k} className="text-right">
                     {DIMENSION_LABELS[k]}
                   </th>
@@ -382,6 +385,7 @@ export const RotationSection: React.FC<RotationSectionProps> = ({
                 const b1 = stat?.board1 ?? 0;
                 const b2 = stat?.board2 ?? 0;
                 const b3 = stat?.board3Plus ?? 0;
+                const secMax = getSectorMaxScore(sec.scores);
                 return (
                   <tr
                     key={sec.sector}
@@ -398,8 +402,16 @@ export const RotationSection: React.FC<RotationSectionProps> = ({
                         {tier}
                       </span>
                     </td>
-                    {DIMENSION_KEYS.map((k) => {
-                      const score = sec.scores[k].score;
+                    {activeDimKeys.map((k) => {
+                      const dim = sec.scores[k];
+                      if (!dim) {
+                        return (
+                          <td key={k} className="text-right mono" style={{ color: 'var(--text-muted)' }}>
+                            -
+                          </td>
+                        );
+                      }
+                      const score = dim.score;
                       return (
                         <td key={k} className="text-right mono">
                           <span
@@ -431,7 +443,7 @@ export const RotationSection: React.FC<RotationSectionProps> = ({
                     })}
                     <td className="text-right mono" style={{ fontWeight: 700 }}>
                       {sec.total_score}
-                      <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>/25</span>
+                      <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>/{secMax}</span>
                     </td>
                     <td>
                       {total > 0 ? (

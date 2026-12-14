@@ -2,6 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Citation } from "./citations.ts";
+import {
+  EASTMONEY_LHB_PAGE_URL,
+  fetchRecentLhbRecords,
+  formatNetAmtWan,
+  summarizeLhbBySector,
+  type CleanedLhbRecord,
+} from "./eastmoney-lhb.ts";
 import { readAllLimitUpRows } from "./sqlite.ts";
 import type { LimitUpRow } from "./types.ts";
 
@@ -566,6 +573,69 @@ export interface BuildPromptResult {
   citations: Citation[];
 }
 
+/** 将清洗后的东财龙虎榜“解读”列数据组装为带引用的 Prompt 素材（按板块聚合 + 高辨识度个股明细）。 */
+function buildLhbSourceItems(lhbRecords: CleanedLhbRecord[], limitUpRows: LimitUpRow[]): SourceItem[] {
+  if (lhbRecords.length === 0) return [];
+  const items: SourceItem[] = [];
+
+  // 1. 按热门板块汇总龙虎榜资金结构（已清洗重复行、区分拉萨散户与机构/实力游资）
+  const sectorSummaries = summarizeLhbBySector(lhbRecords, limitUpRows).slice(0, 12);
+  for (const s of sectorSummaries) {
+    const sign = s.totalNetAmtYi > 0 ? "+" : "";
+    const topStr = s.topStocks
+      .map(
+        (st) =>
+          `${st.name}(${st.signalTag}/${st.controlLevel}${st.controlScore}分,净${formatNetAmtWan(st.netAmtWan)})`,
+      )
+      .join("、");
+    const content = `板块[${s.sector}] 近10日龙虎榜${s.appearances}次(${s.stockCount}股) | 均控盘${s.avgControlScore}分 | 累计净买${sign}${s.totalNetAmtYi}亿 | 结构:机构买${s.instBuyCount}/游资与主买${s.hotMoneyOrTop1BuyCount}/做T${s.mainTCount}/拉萨散户买${s.lhasaRetailBuyCount}/派发卖${s.sellOrDistributeCount} | 代表:${topStr}`.replace(
+      /\[|\]/g,
+      "",
+    );
+    items.push({
+      title: `东方财富龙虎榜板块控盘统计: ${s.sector}`,
+      url: EASTMONEY_LHB_PAGE_URL,
+      content,
+      raw: JSON.stringify(s),
+    });
+  }
+
+  // 2. 最近 2 个交易日重点个股（取强控盘前 8 只 + 拉萨散户接盘/机构派发警示前 5 只）
+  const recentDates = Array.from(new Set(lhbRecords.map((r) => r.date)))
+    .sort((a, b) => b.localeCompare(a))
+    .slice(0, 2);
+  const recentSet = new Set(recentDates);
+  const recentRecs = lhbRecords.filter((r) => recentSet.has(r.date));
+
+  const strongRecs = [...recentRecs]
+    .filter((r) => r.controlScore >= 70 && r.netAmt > 0)
+    .sort((a, b) => b.controlScore - a.controlScore || b.netAmt - a.netAmt)
+    .slice(0, 8);
+
+  const warnRecs = [...recentRecs]
+    .filter((r) => r.controlScore <= 35 || r.explain.signalType === "lhasa_buy")
+    .sort((a, b) => a.controlScore - b.controlScore || a.netAmt - b.netAmt)
+    .slice(0, 5);
+
+  const picked = new Map<string, CleanedLhbRecord>();
+  for (const r of [...strongRecs, ...warnRecs]) {
+    picked.set(`${r.date}_${r.code}`, r);
+  }
+  for (const r of picked.values()) {
+    const rateStr = r.explain.successRate !== null ? `,成功率${r.explain.successRate.toFixed(1)}%` : "";
+    const noteStr = r.note ? `,备注:${r.note}` : "";
+    const content = `${shortDate(r.date)} ${r.name}(${r.code}) 龙虎榜解读:${r.explain.label}→${r.explain.signalTag} | 控盘:${r.controlLevel}(${r.controlScore}分) | 净买${formatNetAmtWan(Math.round(r.netAmt / 1e4))}(占比${r.netRatio}%${rateStr}${noteStr})`;
+    items.push({
+      title: `东方财富龙虎榜: ${r.name}(${r.code}) ${r.date}`,
+      url: r.detailUrl,
+      content,
+      raw: r.explain.raw || r.explain.label,
+    });
+  }
+
+  return items;
+}
+
 export async function buildPrompt(
   csvPath = CSV_PATH,
   opts: BuildPromptOptions = {}
@@ -573,7 +643,7 @@ export async function buildPrompt(
   const { summaryDays = 30, detailDays = 5, dbPath = DB_PATH, now = new Date() } = opts;
   const nowStr = now.toISOString().replace("T", " ").slice(0, 16);
 
-  const [snapshot, btcQuote, ashareStyle, macroNews, policyNews, btcNews, techNews] = await Promise.all([
+  const [snapshot, btcQuote, ashareStyle, macroNews, policyNews, btcNews, techNews, lhbRecords] = await Promise.all([
     safeSection("隔夜行情快照", fetchMarketSnapshot()),
     safeSection("BTC行情", fetchBtcQuote()),
     safeSection("A股风格指数快照", fetchAshareStyleSnapshot()),
@@ -581,7 +651,23 @@ export async function buildPrompt(
     safeSection("A股政策快讯", fetchEastmoneyNews(101, "东方财富", null, 20)),
     safeSection("BTC快讯", fetchRssNews("https://www.panewslab.com/rss.xml", "PANews", BTC_KEYWORDS, 10)),
     safeSection("科技催化", fetchRssNews("https://www.ithome.com/rss/", "IT之家", TECH_KEYWORDS, 10)),
+    fetchRecentLhbRecords(10).catch((err) => {
+      console.error(`[build-prompt] 龙虎榜解读 抓取失败: ${err instanceof Error ? err.message : err}`);
+      return [] as CleanedLhbRecord[];
+    }),
   ]);
+
+  let limitUpRows: LimitUpRow[];
+  let limitUpCompressed: string;
+  if (dbPath && fs.existsSync(dbPath)) {
+    limitUpRows = readAllLimitUpRows(dbPath, Math.max(summaryDays, 15));
+    limitUpCompressed = compressLimitUpData(limitUpRows, true, summaryDays, detailDays);
+  } else {
+    limitUpRows = csvToLimitUpRows(csvPath);
+    limitUpCompressed = compressLimitUpData(limitUpRows, false, summaryDays, detailDays);
+  }
+
+  const lhbItems = buildLhbSourceItems(lhbRecords, limitUpRows);
 
   const citations: Citation[] = [];
   const sections: { heading: string; items: SourceItem[] }[] = [
@@ -590,6 +676,7 @@ export async function buildPrompt(
     { heading: "三、全球宏观与避险（美债 / 黄金 / 纳指）", items: macroNews },
     { heading: "四、加密流动性与硬核科技催化（BTC / 科技）", items: [...btcNews, ...techNews] },
     { heading: "五、A股政策与国内核心电报", items: policyNews },
+    { heading: "六、东方财富龙虎榜解读清洗与主力控盘度（已去重、识别机构/游资/做T/拉萨散户）", items: lhbItems },
   ];
 
   const sectionText = sections
@@ -611,29 +698,23 @@ export async function buildPrompt(
     })
     .join("\n\n");
 
-  let limitUpCompressed: string;
-  if (dbPath && fs.existsSync(dbPath)) {
-    const allRows = readAllLimitUpRows(dbPath, Math.max(summaryDays, 15));
-    limitUpCompressed = compressLimitUpData(allRows, true, summaryDays, detailDays);
-  } else {
-    const csvRows = csvToLimitUpRows(csvPath);
-    limitUpCompressed = compressLimitUpData(csvRows, false, summaryDays, detailDays);
-  }
-
   const prompt = `你是一名顶级的跨资产宏观与A股短线情绪周期分析师。当前时间：${nowStr}。
-请结合以下【隔夜核心资产快照】、【A股核心与风格指数快照】、【全球宏观/避险/风险偏好快讯】、【加密流动性与科技催化】、【A股政策催化】以及【A股连板情绪周期与抱团特征数据】，输出**严格合法的 JSON**（不要输出任何 JSON 之外的解释文字或 Markdown 标题）。
+请结合以下【隔夜核心资产快照】、【A股核心与风格指数快照】、【全球宏观/避险/风险偏好快讯】、【加密流动性与科技催化】、【A股政策催化】、【东方财富龙虎榜解读清洗与主力控盘度】以及【A股连板情绪周期与抱团特征数据】，输出**严格合法的 JSON**（不要输出任何 JSON 之外的解释文字或 Markdown 标题）。
 
 【A股运行模式识别要求（主线扩散 vs 无主线抱团）】
 - 结合近30日全涨停家数、连板家数、高度板、主线集中度（≥40%主线清晰 / 25%-39%轮动偏散 / <25%无主线）、断板反包占比、高标板块助攻数，以及【A股风格指数快照】（沪深300/中证红利 vs 科创50/中证2000/北证50/微盘股）与【高辨识度/老龙反抽抱团池】，明确区分当前是**主线扩散模式**还是**无主线/弱主线抱团模式**（情绪/辨识度抱团、防御/红利风格抱团或电风扇轮动）。
 - 若处于无主线抱团模式，不要强行凑主线或盲目推荐后排低位补涨，重点聚焦核心高辨识度抱团标的的去弱留强/分歧反包、风格防御方向及抱团瓦解风控信号。
 
 【1–5 分整数锚点打分标准（禁止小数，禁止 1–10 分）】
-从最近 5 个交易日连板梯队主线/支线、高辨识度抱团池（连板数据）及隔夜科技、政策催化中，筛选 **3–6 个** 最具代表性的核心板块（无主线时可纳入红利防御/高辨识度抱团方向），对以下 5 个维度分别打 **1–5 整数分**并给出 1–2 句具体理由（无需计算总分/均分，由下游程序统一计算）：
+从最近 5 个交易日连板梯队主线/支线、高辨识度抱团池（连板数据）及隔夜科技、政策催化中，筛选 **3–6 个** 最具代表性的核心板块（无主线时可纳入红利防御/高辨识度抱团方向），对以下 **8 个维度**分别打 **1–5 整数分**并给出 1–2 句具体理由（无需计算总分/均分，由下游程序统一计算）：
 - **macro_support（宏观支撑度）**：1=明显宏观逆风压制，2=偏弱/外围拖累，3=中性/无明显映射，4=外围流动性或核心资产顺风催化，5=全球宏观与海外龙头强共振。
 - **policy_support（政策支持度）**：1=监管压制/政策利空，2=缺乏政策催化，3=中性/常规表态，4=明确部委或产业政策扶持，5=顶层重磅政策或突发强催化。
 - **theme_freshness（题材新鲜度）**：对照近30日主线演变（连板数据），1=高度审美疲劳/退潮老题材，2=反复炒作/预期透支，3=老题材新分支或老龙反抽回流，4=近期新发酵方向，5=全新硬核逻辑首次引爆。
 - **industry_outlook（产业朝阳度）**：1=夕阳/纯概念蹭热点，2=周期偏弱/缺乏景气支撑，3=平稳/存量博弈行业，4=明确景气上行或技术迭代期，5=高景气新质生产力/爆发式成长赛道。
+- **theme_grandeur（题材宏大度）**：衡量题材的产业天花板、时代叙事格局与跨世代想象空间，1=局部小众/纯短期事件驱动且缺乏延展空间，2=单一细分环节边际改善/市场空间有限，3=中等规模行业升级或阶段性主题，4=万亿级产业浪潮或国民经济支柱级变革（如AI应用、低空经济、人形机器人等），5=改变人类生产生活方式的下一个世代宏大产业（如商业航天、通用人工智能/算力基建、可控核聚变、脑机接口等）。
+- **substitution_prospect（题材替代前景）**：衡量对既有庞大存量市场的技术代际替代、国产自主可控替代或能源/形态替代空间，1=无明确替代逻辑/或本身属于被替代旧形态，2=替代逻辑偏弱/渗透率见顶或性价比不足，3=局部环节存在温和升级替换，4=明确的技术代际替代或国产替代加速期（如核心工业软件/高端设备国产化、固态电池、自动驾驶等），5=大规模确定性存量替代且渗透率处于快速爬坡爆发期（如电车替代油车、国产芯片/算力替代海外垄断、AI替代传统软件与人力等）。
 - **capital_control（主力控制度）**：结合近5日连板梯队与抱团池（连板数据）中的龙头高度、封板早晚（开盘分钟数）、板块助攻度、断板反包承接与梯队完整度，1=散乱跟风/无核心龙头，2=零星首板或独狼无助攻，3=有龙头或反包抱团但梯队一般，4=前排抢筹/梯队清晰或核心辨识度强抱团，5=高标领涨/一字缩量或强承接且板块梯队完整。
+- **main_force_control（主力控盘度）**：严格依据第六部分【东方财富龙虎榜解读清洗与主力控盘度】的席位结构与净买额评判，1=机构/卖一集中派发出货或拉萨散户(西藏资金)扎堆接盘、龙虎榜大幅净卖出，2=普通席位或主力做T偏出货为主、筹码松动发散，3=暂无龙虎榜上榜记录或买卖分歧均衡（主力做T/普通席位买入为主），4=出现单机构买入、买一主买或上海/浙江/广东等实力游资净买入且筹码锁定较好，5=多机构（≥2家）共振大额净买入或实力主力强势主买锁筹、净买占比高且无拉萨散户接盘。
 
 【JSON 输出格式（字段名与枚举值必须严格匹配）】
 {
@@ -661,7 +742,10 @@ export async function buildPrompt(
         "policy_support": { "score": 1, "reason": "1-2句依据" },
         "theme_freshness": { "score": 1, "reason": "1-2句依据" },
         "industry_outlook": { "score": 1, "reason": "1-2句依据" },
-        "capital_control": { "score": 1, "reason": "1-2句依据" }
+        "theme_grandeur": { "score": 1, "reason": "1-2句依据" },
+        "substitution_prospect": { "score": 1, "reason": "1-2句依据" },
+        "capital_control": { "score": 1, "reason": "1-2句依据" },
+        "main_force_control": { "score": 1, "reason": "1-2句依据（引用龙虎榜清洗数据或注明暂无上榜）" }
       },
       "risk": "1句该板块次日最需警惕的分歧/兑现/抱团瓦解或证伪风险"
     }
@@ -677,13 +761,13 @@ export async function buildPrompt(
 
 【引用标注要求】
 上面各条素材前的 [编号] 是引用编号。凡是 JSON 字符串值中的结论、事实或数据来自某条素材，就在对应句子句末用 [编号] 角标标注出处，例如（[3]）或（[3][7]）。一条素材被多处引用时可重复使用同一编号。不得编造未出现过的编号。
-字符串值里不要出现任何其他形式的方括号：第六部分【A股连板情绪周期与抱团特征数据】是本地统计口径、不需要引用编号，涉及它的表述直接写"（连板数据）"即可，不要写成方括号。
+字符串值里不要出现任何其他形式的方括号：第七部分【A股连板情绪周期与抱团特征数据】是本地统计口径、不需要引用编号，涉及它的表述直接写"（连板数据）"即可，不要写成方括号。
 不要输出参考资料列表、链接或引用说明，参考资料由程序在渲染报告时统一在文末生成。
 
 ${sectionText}
 
 ========================================
-六、A股连板情绪周期与抱团特征数据（压缩版）
+七、A股连板情绪周期与抱团特征数据（压缩版）
 ========================================
 ${limitUpCompressed}
 `;

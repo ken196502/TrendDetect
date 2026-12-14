@@ -3,6 +3,11 @@ import { access, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import type { EvaluationReport } from "./evaluation.ts";
+import {
+  aggregateLhbByStock,
+  fetchRecentLhbRecords,
+  type StockLhbControl,
+} from "./eastmoney-lhb.ts";
 import { syncMissingDays } from "./jqka.ts";
 import {
   loadMomentumJson,
@@ -218,21 +223,41 @@ async function getEvaluationReport(): Promise<EvaluationReport> {
   return report;
 }
 
+async function getLhbByStock(): Promise<Map<string, StockLhbControl>> {
+  try {
+    const records = await fetchRecentLhbRecords(Math.max(days, 10));
+    const map = aggregateLhbByStock(records);
+    console.log(`[weekly-picks] 东财龙虎榜清洗完成：${records.length} 条记录，覆盖 ${map.size} 只个股`);
+    return map;
+  } catch (err) {
+    console.error(
+      `[weekly-picks] 东财龙虎榜抓取失败（非致命，跳过控盘度附加）: ${err instanceof Error ? err.message : err}`,
+    );
+    return new Map();
+  }
+}
+
 try {
-  // 两个模块互不干扰，并发执行
-  const [momentumDataset, evaluationReport] = await Promise.all([
+  // 三个模块互不干扰，并发执行
+  const [momentumDataset, evaluationReport, lhbByStock] = await Promise.all([
     getMomentumDataset(),
     getEvaluationReport(),
+    getLhbByStock(),
   ]);
 
-  const weeklyReport = buildWeeklyPicks(momentumDataset.records, evaluationReport, {
-    direction,
-    onlyMatched: Boolean(values["only-matched"]),
-    excludeAvoid: Boolean(values["exclude-avoid"]),
-    momentumWeight,
-    newsWeight,
-    activityWeight,
-  });
+  const weeklyReport = buildWeeklyPicks(
+    momentumDataset.records,
+    evaluationReport,
+    {
+      direction,
+      onlyMatched: Boolean(values["only-matched"]),
+      excludeAvoid: Boolean(values["exclude-avoid"]),
+      momentumWeight,
+      newsWeight,
+      activityWeight,
+    },
+    lhbByStock,
+  );
 
   await mkdir(path.dirname(outCsvPath), { recursive: true });
   await mkdir(path.dirname(outJsonPath), { recursive: true });

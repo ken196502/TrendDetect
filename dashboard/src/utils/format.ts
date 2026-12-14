@@ -1,4 +1,4 @@
-import type { Conclusion, PositionStage, Tier, WeeklyPick } from '../types';
+import type { Conclusion, ControlLevel, PositionStage, SectorDimensionScores, SectorReport, Tier, WeeklyPick } from '../types';
 
 export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return '-';
@@ -54,6 +54,30 @@ export function getPositionStageTagClass(stage?: PositionStage): string {
   }
 }
 
+export function getControlLevelTagClass(level?: ControlLevel): string {
+  switch (level) {
+    case '强控盘':
+      return 'tag tag-green';
+    case '较强控盘':
+      return 'tag tag-blue';
+    case '中性分歧':
+      return 'tag tag-amber';
+    case '筹码发散':
+    case '主力派发':
+      return 'tag tag-red';
+    default:
+      return 'tag tag-gray';
+  }
+}
+
+export function formatNetAmtWan(netAmtWan: number): string {
+  const sign = netAmtWan > 0 ? '+' : '';
+  if (Math.abs(netAmtWan) >= 10000) {
+    return `${sign}${(netAmtWan / 10000).toFixed(2)}亿`;
+  }
+  return `${sign}${netAmtWan}万`;
+}
+
 export function getSignalTagClass(signal: string): string {
   if (signal.includes('多')) return 'tag tag-green';
   if (signal.includes('空')) return 'tag tag-red';
@@ -80,24 +104,42 @@ export function openXueqiuStock(code: string): void {
   window.open(getXueqiuStockUrl(code), '_blank', 'noopener,noreferrer');
 }
 
-export const DIMENSION_LABELS: Record<
-  'macro_support' | 'policy_support' | 'theme_freshness' | 'industry_outlook' | 'capital_control',
-  string
-> = {
+export type DimensionKey = keyof SectorDimensionScores;
+
+export const DIMENSION_LABELS: Record<DimensionKey, string> = {
   macro_support: '宏观支撑',
   policy_support: '政策支持',
   theme_freshness: '题材新颖度',
   industry_outlook: '行业前景',
+  theme_grandeur: '题材宏大度',
+  substitution_prospect: '替代前景',
   capital_control: '资金掌控',
+  main_force_control: '主力控盘度',
 };
 
-export const DIMENSION_KEYS = [
+export const DIMENSION_KEYS: readonly DimensionKey[] = [
   'macro_support',
   'policy_support',
   'theme_freshness',
   'industry_outlook',
+  'theme_grandeur',
+  'substitution_prospect',
   'capital_control',
-] as const;
+  'main_force_control',
+];
+
+/** 根据实际数据解析生效的评估维度（新数据 7 维，兼容历史 5 维 JSON）。 */
+export function getActiveDimensionKeys(sectors: SectorReport[]): DimensionKey[] {
+  if (sectors.length === 0) return [...DIMENSION_KEYS];
+  const present = DIMENSION_KEYS.filter((k) => sectors.some((s) => Boolean(s.scores[k])));
+  return present.length > 0 ? present : [...DIMENSION_KEYS];
+}
+
+/** 计算单个板块评分的满分值（每维 5 分，7 维为 35 分，历史 5 维为 25 分）。 */
+export function getSectorMaxScore(scores: SectorDimensionScores): number {
+  const count = DIMENSION_KEYS.filter((k) => Boolean(scores[k])).length;
+  return (count > 0 ? count : DIMENSION_KEYS.length) * 5;
+}
 
 export function exportFilteredPicksCsv(picks: WeeklyPick[], filename = 'weekly-picks-filtered.csv'): void {
   const headers = [
@@ -113,6 +155,8 @@ export function exportFilteredPicksCsv(picks: WeeklyPick[], filename = 'weekly-p
     '多空净优势(%)',
     '命中板块',
     '板块定位',
+    '龙虎榜控盘分',
+    '龙虎榜解读',
     '近2周涨停次数',
     '最高板数',
     '最近涨停日',
@@ -141,6 +185,8 @@ export function exportFilteredPicksCsv(picks: WeeklyPick[], filename = 'weekly-p
     (p.bullBearEdge * 100).toFixed(2),
     p.matchedSector?.sector ?? '',
     p.tier,
+    p.lhbControl ? p.lhbControl.controlScore.toFixed(1) : '',
+    p.lhbControl ? `${p.lhbControl.controlLevel}·${p.lhbControl.latestSignalTag}` : '',
     p.limitUpCount,
     p.maxBoardCount,
     p.latestLimitUpDate,

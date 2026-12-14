@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import type { WeeklyPick, WeeklyPicksData } from './types';
 import { csvDownloadUrl, fetchWeeklyPicks } from './utils/dataSource';
-import { formatDateTime, getSectorTier, getXueqiuStockUrl, openXueqiuStock } from './utils/format';
+import { formatDateTime, getSectorMaxScore, getSectorTier, getXueqiuStockUrl, openXueqiuStock } from './utils/format';
 import { RotationSection } from './components/RotationSection';
 import { AnalysisSection } from './components/AnalysisSection';
 import { PicksTableSection } from './components/PicksTableSection';
@@ -180,7 +180,7 @@ export const App: React.FC = () => {
                 type="button"
                 className={`nav-item ${isActive ? 'active' : ''}`}
                 onClick={() => handleFilterBySector(sec.sector)}
-                title={`${sec.sector} (${tier} · ${sec.total_score}/25)`}
+                title={`${sec.sector} (${tier} · ${sec.total_score}/${getSectorMaxScore(sec.scores)})`}
               >
                 <span className="nav-item-left">
                   <span

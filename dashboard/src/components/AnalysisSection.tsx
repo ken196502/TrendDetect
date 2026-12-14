@@ -11,8 +11,9 @@ import {
 } from 'lucide-react';
 import type { Tier, WeeklyPick, WeeklyPicksData } from '../types';
 import {
-  DIMENSION_KEYS,
   DIMENSION_LABELS,
+  getActiveDimensionKeys,
+  getSectorMaxScore,
   getSectorTier,
   getSignalTagClass,
   getTierTagClass,
@@ -33,6 +34,7 @@ const TIER_DOT_COLORS: Record<Tier, string> = {
 
 export const AnalysisSection: React.FC<AnalysisSectionProps> = ({ data, onSelectPick }) => {
   const { globalMarket, conclusion, sectors, picks, references } = data;
+  const activeDimKeys = React.useMemo(() => getActiveDimensionKeys(sectors), [sectors]);
   const [expandedSectors, setExpandedSectors] = React.useState<Record<string, boolean>>(() => {
     const init: Record<string, boolean> = {};
     if (sectors[0]) init[sectors[0].sector] = true;
@@ -371,12 +373,12 @@ export const AnalysisSection: React.FC<AnalysisSectionProps> = ({ data, onSelect
         </div>
       </div>
 
-      {/* 6 Sectors Detailed 5-Dim Breakdown (Notion Toggle List) */}
+      {/* Sectors Detailed Multi-Dim Breakdown (Notion Toggle List) */}
       <div className="section-block">
         <div className="section-heading">
           <h2 className="section-title">
             <TrendingUp size={15} />
-            热点板块 5 维深度拆解
+            热点板块 {activeDimKeys.length} 维深度拆解
           </h2>
           <span className="section-subtitle">点击展开每条评分依据与风险提示，文中数字角标可直接跳转原始信源</span>
         </div>
@@ -385,6 +387,7 @@ export const AnalysisSection: React.FC<AnalysisSectionProps> = ({ data, onSelect
           {sectors.map((sec) => {
             const isOpen = !!expandedSectors[sec.sector];
             const tier = getSectorTier(sec.sector, conclusion);
+            const secMax = getSectorMaxScore(sec.scores);
             return (
               <div key={sec.sector} className="toggle-item">
                 <button
@@ -409,7 +412,7 @@ export const AnalysisSection: React.FC<AnalysisSectionProps> = ({ data, onSelect
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
                     <span className="mono" style={{ fontSize: 12, fontWeight: 600 }}>
-                      {sec.total_score}/25
+                      {sec.total_score}/{secMax}
                     </span>
                     <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                       均分 {sec.average_score.toFixed(1)}
@@ -425,8 +428,9 @@ export const AnalysisSection: React.FC<AnalysisSectionProps> = ({ data, onSelect
                     </div>
 
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                      {DIMENSION_KEYS.map((k) => {
+                      {activeDimKeys.map((k) => {
                         const dim = sec.scores[k];
+                        if (!dim) return null;
                         return (
                           <div
                             key={k}
