@@ -1,0 +1,13 @@
+{
+  "name": "trenddetect-dashboard",
+  "installCommand": "npm install --include=dev --no-audit --no-fund && npm --prefix dashboard install --include=dev --no-audit --no-fund",
+  "buildCommand": "NODE_OPTIONS=--experimental-sqlite ./node_modules/.bin/tsx src/weekly-picks-cli.ts --days 5 --report-days 10 && npm --prefix dashboard run build && if [ -n \"$EDGEONE_API_TOKEN\" ] && [ -n \"$EDGEONE_INTL_PROJECT\" ]; then npx --yes edgeone pages deploy dashboard/dist -n \"$EDGEONE_INTL_PROJECT\" -t \"$EDGEONE_API_TOKEN\"; else echo \"[intl] 未配置 EDGEONE_API_TOKEN / EDGEONE_INTL_PROJECT，跳过国际版发布\"; fi",
+  "outputDirectory": "./dashboard/dist",
+  "nodeVersion": "22.11.0",
+  "caches": [
+    {
+      "source": "/data/*",
+      "cacheTtl": 0
+    }
+  ]
+}

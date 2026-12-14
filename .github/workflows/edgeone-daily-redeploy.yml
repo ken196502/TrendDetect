@@ -1,0 +1,22 @@
+name: EdgeOne 每日重建
+
+on:
+  schedule:
+    # UTC 10:00 = 北京时间 18:00，周一至周五（收盘后涨停数据已稳定）
+    - cron: "0 10 * * 1-5"
+  workflow_dispatch:
+
+jobs:
+  redeploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 触发 EdgeOne 部署钩子（重跑流水线 + 重新构建）
+        env:
+          # 放在 Secrets 或 Repository variables 都能用
+          EDGEONE_DEPLOY_HOOK: ${{ secrets.EDGEONE_DEPLOY_HOOK || vars.EDGEONE_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$EDGEONE_DEPLOY_HOOK" ]; then
+            echo "缺少 EDGEONE_DEPLOY_HOOK：请在仓库 Settings → Secrets and variables → Actions 的 Secrets 或 Variables 中配置部署钩子 URL" >&2
+            exit 1
+          fi
+          curl -fsS -X POST "$EDGEONE_DEPLOY_HOOK"

@@ -90,3 +90,60 @@ export function readAllLimitUpRows(dbPath: string, days: number): LimitUpRow[] {
     db.close();
   }
 }
+
+export interface RecentLimitUpStock {
+  code: string;
+  name: string;
+  limitUpCount: number;
+  maxBoardCount: number;
+  latestLimitUpDate: string;
+  latestBoards: string;
+  latestReason: string;
+  latestSectors: string;
+}
+
+/** 查询最近 days 个交易日内出现过涨停（板数 >= minBoards）的去重个股及摘要信息。 */
+export function queryRecentLimitUpStocks(
+  db: DatabaseSync,
+  days: number,
+  minBoards = 1,
+): RecentLimitUpStock[] {
+  return db.prepare(`
+    WITH recent AS (
+      SELECT DISTINCT date FROM limit_up ORDER BY date DESC LIMIT ?
+    ),
+    filtered AS (
+      SELECT lu.date,
+             lu.code,
+             s.name,
+             lu.boards,
+             lu.board_count,
+             lu.reason,
+             lu.sectors,
+             ROW_NUMBER() OVER (PARTITION BY lu.code ORDER BY lu.date DESC) AS rn
+      FROM limit_up lu
+      JOIN stock s ON s.code = lu.code
+      JOIN recent r ON r.date = lu.date
+      WHERE lu.board_count >= ?
+    ),
+    agg AS (
+      SELECT code,
+             COUNT(*) AS limitUpCount,
+             MAX(board_count) AS maxBoardCount
+      FROM filtered
+      GROUP BY code
+    )
+    SELECT f.code,
+           f.name,
+           a.limitUpCount,
+           a.maxBoardCount,
+           f.date AS latestLimitUpDate,
+           f.boards AS latestBoards,
+           f.reason AS latestReason,
+           f.sectors AS latestSectors
+    FROM filtered f
+    JOIN agg a ON a.code = f.code
+    WHERE f.rn = 1
+    ORDER BY f.date DESC, a.limitUpCount DESC, a.maxBoardCount DESC, f.code ASC
+  `).all(days, minBoards) as unknown as RecentLimitUpStock[];
+}

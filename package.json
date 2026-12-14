@@ -9,11 +9,23 @@
   "scripts": {
     "start": "tsx src/cli.ts",
     "limit-up": "tsx src/cli.ts",
-    "report": "tsx src/report.ts"
+    "momentum": "tsx src/momentum-cli.ts",
+    "report": "tsx src/report.ts",
+    "weekly-picks": "tsx src/weekly-picks-cli.ts",
+    "dev": "pnpm --dir dashboard dev",
+    "build": "pnpm --dir dashboard build",
+    "preview": "pnpm --dir dashboard preview",
+    "dashboard": "pnpm --dir dashboard dev",
+    "dashboard:build": "pnpm --dir dashboard build",
+    "dashboard:preview": "pnpm --dir dashboard preview"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "tsx": "^4.20.5",
     "typescript": "^5.9.2"
-  }
+  },
+  "dependencies": {
+    "coze-coding-dev-sdk": "^0.7.32"
+  },
+  "packageManager": "pnpm@10.14.0+sha512.ad27a79641b49c3e481a16a805baa71817a04bbe06a38d17e60e2eaee83f6a146c6a688125f5792e48dd5ba30e7da52a5cda4c3992b9ccf333f9ce223af84748"
 }

@@ -1,0 +1,285 @@
+import { collectCitationIds, type Citation } from "./citations.ts";
+
+/**
+ * 结构化评估报告的 JSON Schema、校验与程序侧计分。
+ *
+ * 评分采用 1–5 分整数（5 档锚点）；
+ * 总分、均分与板块排名全部由程序侧解析 JSON 后计算，不依赖 LLM 做算术。
+ */
+
+export const REGIME_VALUES = ["牛市主升", "震荡偏牛", "震荡分化", "震荡偏熊", "熊市避险"] as const;
+export const RISK_APPETITE_VALUES = ["Risk-On", "中性分化", "Risk-Off"] as const;
+export const CYCLE_VALUES = ["冰点", "启动", "发酵", "高潮", "退潮", "混沌"] as const;
+export const SIGNAL_VALUES = ["偏多", "中性", "偏空"] as const;
+
+export type MarketRegime = (typeof REGIME_VALUES)[number];
+export type RiskAppetite = (typeof RISK_APPETITE_VALUES)[number];
+export type AShareCycle = (typeof CYCLE_VALUES)[number];
+export type AssetSignal = (typeof SIGNAL_VALUES)[number];
+export type ScoreValue = 1 | 2 | 3 | 4 | 5;
+
+export interface DimensionScore {
+  score: ScoreValue;
+  reason: string;
+}
+
+export interface AssetSnapshot {
+  asset: string;
+  performance: string;
+  signal: AssetSignal;
+  driver: string;
+}
+
+export interface GlobalMarketAnalysis {
+  regime: MarketRegime;
+  risk_appetite: RiskAppetite;
+  summary: string;
+  assets: AssetSnapshot[];
+  a_share_cycle: AShareCycle;
+  a_share_impact: string;
+}
+
+export interface SectorScores {
+  macro_support: DimensionScore;
+  policy_support: DimensionScore;
+  theme_freshness: DimensionScore;
+  industry_outlook: DimensionScore;
+  capital_control: DimensionScore;
+}
+
+export interface SectorEvaluation {
+  rank: number;
+  sector: string;
+  leaders_or_catalyst: string;
+  scores: SectorScores;
+  risk: string;
+  /** 以下两项由程序侧根据 5 维得分计算并排序，不依赖 LLM 算术 */
+  total_score: number;
+  average_score: number;
+}
+
+export interface EvaluationConclusion {
+  summary: string;
+  focus_sectors: string[];
+  watch_sectors: string[];
+  avoid_sectors: string[];
+  next_day_strategy: string;
+}
+
+export interface ReportReference {
+  id: number;
+  title: string;
+  url: string;
+}
+
+export interface EvaluationReport {
+  global_market: GlobalMarketAnalysis;
+  sectors: SectorEvaluation[];
+  conclusion: EvaluationConclusion;
+  references: ReportReference[];
+}
+
+export const DIMENSION_LABELS: Record<keyof SectorScores, string> = {
+  macro_support: "宏观支撑度",
+  policy_support: "政策支持度",
+  theme_freshness: "题材新鲜度",
+  industry_outlook: "产业朝阳度",
+  capital_control: "主力控制度",
+};
+
+/** 从 LLM 输出中提取 JSON 文本（兼容 ```json ... ``` 包裹及尾随逗号）。 */
+export function extractJsonText(raw: string): string {
+  const trimmed = raw.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  let text = fenced?.[1]?.trim() ?? trimmed;
+  if (!fenced) {
+    const firstBrace = text.indexOf("{");
+    const lastBrace = text.lastIndexOf("}");
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      text = text.slice(firstBrace, lastBrace + 1);
+    }
+  }
+  // 容错 LLM 偶发的对象/数组尾随逗号（本次 20 次压测中 2/20 均为此类问题）
+  return text.replace(/,(\s*[}\]])/g, "$1");
+}
+
+function assertNonEmptyString(val: unknown, field: string): string {
+  if (typeof val !== "string" || val.trim() === "") {
+    throw new Error(`字段 ${field} 必须是非空字符串`);
+  }
+  return val.trim();
+}
+
+function assertEnum<T extends string>(val: unknown, allowed: readonly T[], field: string): T {
+  if (typeof val === "string" && (allowed as readonly string[]).includes(val)) {
+    return val as T;
+  }
+  throw new Error(`字段 ${field} 值无效: ${JSON.stringify(val)}，允许值: ${allowed.join(" / ")}`);
+}
+
+function parseDimension(val: unknown, field: string): DimensionScore {
+  if (!val || typeof val !== "object") {
+    throw new Error(`字段 ${field} 必须是对象`);
+  }
+  const obj = val as Record<string, unknown>;
+  const score = Number(obj.score);
+  if (!Number.isInteger(score) || score < 1 || score > 5) {
+    throw new Error(`字段 ${field}.score 必须是 1–5 整数，收到 ${JSON.stringify(obj.score)}`);
+  }
+  const reason = assertNonEmptyString(obj.reason, `${field}.reason`);
+  return { score: score as ScoreValue, reason };
+}
+
+function parseStringArray(val: unknown, field: string): string[] {
+  if (!Array.isArray(val)) {
+    throw new Error(`字段 ${field} 必须是字符串数组`);
+  }
+  return val.map((item, i) => assertNonEmptyString(item, `${field}[${i}]`));
+}
+
+/** 递归重排 JSON 字符串值里的 [编号] 角标。 */
+function renumberStrings<T>(value: T, renumber: Map<number, number>): T {
+  if (typeof value === "string") {
+    return value.replace(/\[(\d+(?:\s*[,，]\s*\d+)*)\]/g, (match, group: string) => {
+      const ids = group.split(/[,，]/).map((v) => Number(v.trim()));
+      const mapped = ids.map((id) => renumber.get(id)).filter((v): v is number => v !== undefined);
+      return mapped.length > 0 ? `[${mapped.join(",")}]` : match;
+    }) as T;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => renumberStrings(item, renumber)) as T;
+  }
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = renumberStrings(v, renumber);
+    }
+    return out as T;
+  }
+  return value;
+}
+
+/**
+ * 解析并校验 LLM 输出的 JSON：
+ * 1. 程序侧汇总 5 维得分计算 total_score / average_score，并按总分降序赋予 rank；
+ * 2. 若传入 citations，则同步重排文本中的 [编号] 角标并生成 references 数组。
+ */
+export function parseEvaluationJson(raw: string, citations: Citation[] = []): EvaluationReport {
+  const jsonText = extractJsonText(raw);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch (err) {
+    throw new Error(`JSON 解析失败: ${err instanceof Error ? err.message : err}`);
+  }
+  if (!parsed || typeof parsed !== "object") {
+    throw new Error("顶层 JSON 必须是对象");
+  }
+  const root = parsed as Record<string, unknown>;
+
+  // 1. global_market
+  const gmRaw = root.global_market as Record<string, unknown> | undefined;
+  if (!gmRaw || typeof gmRaw !== "object") {
+    throw new Error("缺少 global_market 对象");
+  }
+  const assetsRaw = gmRaw.assets;
+  if (!Array.isArray(assetsRaw) || assetsRaw.length === 0) {
+    throw new Error("global_market.assets 必须是非空数组");
+  }
+  const assets: AssetSnapshot[] = assetsRaw.map((item, i) => {
+    if (!item || typeof item !== "object") throw new Error(`assets[${i}] 必须是对象`);
+    const a = item as Record<string, unknown>;
+    return {
+      asset: assertNonEmptyString(a.asset, `assets[${i}].asset`),
+      performance: assertNonEmptyString(a.performance, `assets[${i}].performance`),
+      signal: assertEnum(a.signal, SIGNAL_VALUES, `assets[${i}].signal`),
+      driver: assertNonEmptyString(a.driver, `assets[${i}].driver`),
+    };
+  });
+
+  const global_market: GlobalMarketAnalysis = {
+    regime: assertEnum(gmRaw.regime, REGIME_VALUES, "global_market.regime"),
+    risk_appetite: assertEnum(gmRaw.risk_appetite, RISK_APPETITE_VALUES, "global_market.risk_appetite"),
+    summary: assertNonEmptyString(gmRaw.summary, "global_market.summary"),
+    assets,
+    a_share_cycle: assertEnum(gmRaw.a_share_cycle, CYCLE_VALUES, "global_market.a_share_cycle"),
+    a_share_impact: assertNonEmptyString(gmRaw.a_share_impact, "global_market.a_share_impact"),
+  };
+
+  // 2. sectors（程序侧计分与排序）
+  if (!Array.isArray(root.sectors) || root.sectors.length === 0) {
+    throw new Error("sectors 必须是非空数组");
+  }
+  const sectors: SectorEvaluation[] = root.sectors.map((item, i) => {
+    if (!item || typeof item !== "object") throw new Error(`sectors[${i}] 必须是对象`);
+    const s = item as Record<string, unknown>;
+    const sc = s.scores as Record<string, unknown> | undefined;
+    if (!sc || typeof sc !== "object") throw new Error(`sectors[${i}].scores 必须是对象`);
+
+    const scores: SectorScores = {
+      macro_support: parseDimension(sc.macro_support, `sectors[${i}].scores.macro_support`),
+      policy_support: parseDimension(sc.policy_support, `sectors[${i}].scores.policy_support`),
+      theme_freshness: parseDimension(sc.theme_freshness, `sectors[${i}].scores.theme_freshness`),
+      industry_outlook: parseDimension(sc.industry_outlook, `sectors[${i}].scores.industry_outlook`),
+      capital_control: parseDimension(sc.capital_control, `sectors[${i}].scores.capital_control`),
+    };
+
+    const total_score =
+      scores.macro_support.score +
+      scores.policy_support.score +
+      scores.theme_freshness.score +
+      scores.industry_outlook.score +
+      scores.capital_control.score;
+    const average_score = Number((total_score / 5).toFixed(1));
+
+    return {
+      rank: 0,
+      sector: assertNonEmptyString(s.sector, `sectors[${i}].sector`),
+      leaders_or_catalyst: assertNonEmptyString(s.leaders_or_catalyst, `sectors[${i}].leaders_or_catalyst`),
+      scores,
+      risk: assertNonEmptyString(s.risk, `sectors[${i}].risk`),
+      total_score,
+      average_score,
+    };
+  });
+
+  sectors.sort((a, b) => b.total_score - a.total_score);
+  sectors.forEach((s, idx) => {
+    s.rank = idx + 1;
+  });
+
+  // 3. conclusion
+  const cRaw = root.conclusion as Record<string, unknown> | undefined;
+  if (!cRaw || typeof cRaw !== "object") {
+    throw new Error("缺少 conclusion 对象");
+  }
+  const conclusion: EvaluationConclusion = {
+    summary: assertNonEmptyString(cRaw.summary, "conclusion.summary"),
+    focus_sectors: parseStringArray(cRaw.focus_sectors, "conclusion.focus_sectors"),
+    watch_sectors: parseStringArray(cRaw.watch_sectors, "conclusion.watch_sectors"),
+    avoid_sectors: parseStringArray(cRaw.avoid_sectors, "conclusion.avoid_sectors"),
+    next_day_strategy: assertNonEmptyString(cRaw.next_day_strategy, "conclusion.next_day_strategy"),
+  };
+
+  // 4. references（按实际引用的编号重排并附带标题与链接）
+  const baseBody = { global_market, sectors, conclusion };
+  if (citations.length === 0) {
+    return { ...baseBody, references: [] };
+  }
+
+  const used = collectCitationIds(JSON.stringify(baseBody))
+    .map((id) => citations.find((c) => c.id === id))
+    .filter((c): c is Citation => Boolean(c));
+
+  const renumber = new Map<number, number>();
+  used.forEach((c, index) => renumber.set(c.id, index + 1));
+
+  const renumberedBody = renumberStrings(baseBody, renumber);
+  const references: ReportReference[] = used.map((c, index) => ({
+    id: index + 1,
+    title: c.title,
+    url: c.url,
+  }));
+
+  return { ...renumberedBody, references };
+}
