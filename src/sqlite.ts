@@ -80,3 +80,13 @@ export function queryLimitUpRows(db: DatabaseSync, days: number, minBoards: numb
     ORDER BY lu.date DESC, lu.seal_time ASC, lu.board_count DESC, lu.code ASC
   `).all(days, minBoards) as unknown as LimitUpRow[];
 }
+
+/** 便捷读取：打开指定 SQLite 库，拉取最近 days 个交易日的全量涨停（含首板）后关闭。 */
+export function readAllLimitUpRows(dbPath: string, days: number): LimitUpRow[] {
+  const db = openDb(dbPath);
+  try {
+    return queryLimitUpRows(db, days, 1);
+  } finally {
+    db.close();
+  }
+}

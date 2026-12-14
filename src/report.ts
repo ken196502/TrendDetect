@@ -72,9 +72,9 @@ try {
   db.close();
 }
 
-// 2. 构建 prompt（隔夜行情 + 快讯 + 连板情绪压缩表），并落一份引用临时 CSV
+// 2. 构建 prompt（隔夜行情 + A股风格指数 + 快讯 + 连板情绪与抱团特征压缩表），并落一份引用临时 CSV
 console.log(`[report] 构建 prompt…`);
-const { prompt, citations } = await buildPrompt(csvPath, { summaryDays: days });
+const { prompt, citations } = await buildPrompt(csvPath, { summaryDays: days, dbPath });
 await mkdir(path.dirname(refsPath), { recursive: true });
 await writeFile(refsPath, citationsToCsv(citations), "utf8");
 console.log(`[report] prompt ${prompt.length.toLocaleString()} 字符，引用 ${citations.length} 条 → ${refsPath}`);
