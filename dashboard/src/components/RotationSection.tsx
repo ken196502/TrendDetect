@@ -15,17 +15,16 @@ import {
   formatShortDate,
   getSectorTier,
   getTierTagClass,
+  getXueqiuStockUrl,
 } from '../utils/format';
 
 interface RotationSectionProps {
   data: WeeklyPicksData;
-  onSelectPick: (pick: WeeklyPick) => void;
   onFilterBySector: (sector: string, date?: string) => void;
 }
 
 export const RotationSection: React.FC<RotationSectionProps> = ({
   data,
-  onSelectPick,
   onFilterBySector,
 }) => {
   const { sectors, conclusion, picks } = data;
@@ -227,10 +226,11 @@ export const RotationSection: React.FC<RotationSectionProps> = ({
                       {stat && stat.topPicks.length > 0 && (
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                           {stat.topPicks.map((p) => (
-                            <button
+                            <a
                               key={p.code}
-                              type="button"
-                              onClick={() => onSelectPick(p)}
+                              href={getXueqiuStockUrl(p.code)}
+                              target="_blank"
+                              rel="noopener noreferrer"
                               className="btn"
                               style={{
                                 padding: '1px 6px',
@@ -238,13 +238,13 @@ export const RotationSection: React.FC<RotationSectionProps> = ({
                                 height: 22,
                                 background: 'var(--bg)',
                               }}
-                              title={`查看 ${p.name} (${p.code}) 详情`}
+                              title={`在新窗口打开雪球：${p.name} (${p.code})`}
                             >
                               <span>{p.name}</span>
                               <span className="mono" style={{ color: 'var(--text-muted)' }}>
                                 {p.finalScore.toFixed(0)}
                               </span>
-                            </button>
+                            </a>
                           ))}
                         </div>
                       )}

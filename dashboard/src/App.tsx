@@ -15,11 +15,10 @@ import {
 } from 'lucide-react';
 import type { WeeklyPick, WeeklyPicksData } from './types';
 import { csvDownloadUrl, fetchWeeklyPicks } from './utils/dataSource';
-import { formatDateTime, getSectorTier } from './utils/format';
+import { formatDateTime, getSectorTier, getXueqiuStockUrl, openXueqiuStock } from './utils/format';
 import { RotationSection } from './components/RotationSection';
 import { AnalysisSection } from './components/AnalysisSection';
 import { PicksTableSection } from './components/PicksTableSection';
-import { StockDrawer } from './components/StockDrawer';
 import { ReferencesSection } from './components/ReferencesSection';
 
 type NavTab = 'overview' | 'rotation' | 'analysis' | 'picks';
@@ -38,7 +37,6 @@ export const App: React.FC = () => {
   const [error, setError] = React.useState<string | null>(null);
 
   const [activeTab, setActiveTab] = React.useState<NavTab>('overview');
-  const [selectedPick, setSelectedPick] = React.useState<WeeklyPick | null>(null);
   const [sectorFilter, setSectorFilter] = React.useState<string>('');
   const [dateFilter, setDateFilter] = React.useState<string>('');
 
@@ -86,10 +84,9 @@ export const App: React.FC = () => {
     }
   };
 
-  const selectedIndex = React.useMemo(() => {
-    if (!data || !selectedPick) return -1;
-    return data.picks.findIndex((p) => p.code === selectedPick.code);
-  }, [data, selectedPick]);
+  const handleSelectPick = React.useCallback((pick: WeeklyPick) => {
+    openXueqiuStock(pick.code);
+  }, []);
 
   if (loading) {
     return (
@@ -333,24 +330,20 @@ export const App: React.FC = () => {
               {data.picks[0] && (
                 <>
                   <span className="metric-divider" />
-                  <button
-                    type="button"
-                    onClick={() => setSelectedPick(data.picks[0])}
+                  <a
+                    href={getXueqiuStockUrl(data.picks[0].code)}
+                    target="_blank"
+                    rel="noopener noreferrer"
                     className="metric-item"
-                    style={{
-                      border: 'none',
-                      background: 'transparent',
-                      padding: 0,
-                      cursor: 'pointer',
-                    }}
-                    title="点击查看榜首标的详情"
+                    style={{ cursor: 'pointer' }}
+                    title={`点击在新窗口打开雪球：${data.picks[0].name} (${data.picks[0].code})`}
                   >
                     <TrendingUp size={12} style={{ color: 'var(--text-secondary)' }} />
                     <span className="metric-label">榜首</span>
                     <span className="metric-val mono">{data.picks[0].finalScore.toFixed(1)}</span>
                     <span className="metric-val">{data.picks[0].name}</span>
                     <span className="metric-muted mono">{data.picks[0].code}</span>
-                  </button>
+                  </a>
                 </>
               )}
             </div>
@@ -360,21 +353,19 @@ export const App: React.FC = () => {
           {(activeTab === 'overview' || activeTab === 'rotation') && (
             <RotationSection
               data={data}
-              onSelectPick={setSelectedPick}
               onFilterBySector={handleFilterBySector}
             />
           )}
 
           {(activeTab === 'overview' || activeTab === 'analysis') && (
-            <AnalysisSection data={data} onSelectPick={setSelectedPick} />
+            <AnalysisSection data={data} onSelectPick={handleSelectPick} />
           )}
 
           {(activeTab === 'overview' || activeTab === 'picks') && (
             <div ref={picksRef}>
               <PicksTableSection
                 data={data}
-                selectedCode={selectedPick?.code ?? null}
-                onSelectPick={setSelectedPick}
+                onSelectPick={handleSelectPick}
                 sectorFilter={sectorFilter}
                 onSectorFilterChange={setSectorFilter}
                 dateFilter={dateFilter}
@@ -387,23 +378,6 @@ export const App: React.FC = () => {
           <ReferencesSection references={data.references} />
         </main>
       </div>
-
-      {/* Notion Side Peek Stock Drawer */}
-      <StockDrawer
-        pick={selectedPick}
-        references={data.references}
-        onClose={() => setSelectedPick(null)}
-        onPrev={
-          selectedIndex > 0
-            ? () => setSelectedPick(data.picks[selectedIndex - 1])
-            : undefined
-        }
-        onNext={
-          selectedIndex >= 0 && selectedIndex < data.picks.length - 1
-            ? () => setSelectedPick(data.picks[selectedIndex + 1])
-            : undefined
-        }
-      />
     </div>
   );
 };

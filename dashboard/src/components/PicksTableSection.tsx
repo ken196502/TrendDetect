@@ -5,6 +5,7 @@ import {
   ArrowUpDown,
   Crown,
   Download,
+  ExternalLink,
   FileSpreadsheet,
   Filter,
   RotateCcw,
@@ -22,6 +23,7 @@ import {
   formatShortDate,
   getPositionStageTagClass,
   getTierTagClass,
+  getXueqiuStockUrl,
 } from '../utils/format';
 
 export type PicksViewKey = 'all' | 'focus' | 'leaders' | 'watch' | 'avoid' | 'unmatched';
@@ -39,7 +41,6 @@ type SortKey =
 
 interface PicksTableSectionProps {
   data: WeeklyPicksData;
-  selectedCode: string | null;
   onSelectPick: (pick: WeeklyPick) => void;
   sectorFilter: string;
   onSectorFilterChange: (sector: string) => void;
@@ -49,7 +50,6 @@ interface PicksTableSectionProps {
 
 export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
   data,
-  selectedCode,
   onSelectPick,
   sectorFilter,
   onSectorFilterChange,
@@ -431,21 +431,36 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
             ) : (
               filteredPicks.map((p) => {
                 const displayScore = computeScore(p);
-                const isSelected = selectedCode === p.code;
                 const isLeader = p.matchedSector?.isDirectLeader || p.tags.includes('报告点名龙头');
                 const hasAvoidTag = p.tags.includes('含规避题材');
+                const xueqiuUrl = getXueqiuStockUrl(p.code);
                 return (
                   <tr
                     key={p.code}
-                    className={`clickable-row ${isSelected ? 'selected-row' : ''}`}
+                    className="clickable-row"
                     onClick={() => onSelectPick(p)}
+                    title={`点击在新窗口打开雪球：${p.name} (${p.code})`}
                   >
                     <td className="mono" style={{ color: 'var(--text-muted)' }}>
                       #{p.rank}
                     </td>
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                        <span style={{ fontWeight: 600 }}>{p.name}</span>
+                        <a
+                          href={xueqiuUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          style={{
+                            fontWeight: 600,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                          }}
+                        >
+                          <span>{p.name}</span>
+                          <ExternalLink size={11} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+                        </a>
                         {isLeader && (
                           <span
                             className="tag tag-blue"

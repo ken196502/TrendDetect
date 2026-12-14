@@ -60,6 +60,26 @@ export function getSignalTagClass(signal: string): string {
   return 'tag tag-gray';
 }
 
+/** 将 A 股代码转为雪球个股代码（SH / SZ / BJ + 6 位代码）。 */
+export function toXueqiuSymbol(code: string): string {
+  const trimmed = code.trim();
+  if (/^(sh|sz|bj)\d{6}$/i.test(trimmed)) return trimmed.toUpperCase();
+  if (trimmed.startsWith('6')) return `SH${trimmed}`;
+  if (trimmed.startsWith('0') || trimmed.startsWith('3')) return `SZ${trimmed}`;
+  if (trimmed.startsWith('4') || trimmed.startsWith('8') || trimmed.startsWith('9')) return `BJ${trimmed}`;
+  return trimmed.toUpperCase();
+}
+
+/** 生成雪球个股页面 URL。 */
+export function getXueqiuStockUrl(code: string): string {
+  return `https://xueqiu.com/S/${toXueqiuSymbol(code)}`;
+}
+
+/** 在新窗口打开雪球个股页面。 */
+export function openXueqiuStock(code: string): void {
+  window.open(getXueqiuStockUrl(code), '_blank', 'noopener,noreferrer');
+}
+
 export const DIMENSION_LABELS: Record<
   'macro_support' | 'policy_support' | 'theme_freshness' | 'industry_outlook' | 'capital_control',
   string

@@ -319,7 +319,7 @@ export const AnalysisSection: React.FC<AnalysisSectionProps> = ({ data, onSelect
                 ))}
               </div>
               <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                圆点大小代表近 2 周最高连板高度，点击任意点位可打开右侧个股详情。
+                圆点大小代表近 2 周最高连板高度，点击任意点位将在新窗口打开雪球个股页。
               </div>
 
               {hoveredPick ? (

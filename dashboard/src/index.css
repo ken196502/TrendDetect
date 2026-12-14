@@ -767,10 +767,6 @@ a {
   background: var(--bg-elevated);
 }
 
-.notion-table tbody tr.selected-row {
-  background: #f0f6fa;
-}
-
 .th-inner {
   display: inline-flex;
   align-items: center;
@@ -798,71 +794,6 @@ a {
 .mini-kline {
   display: block;
   overflow: visible;
-}
-
-/* K 线面板（侧边预览 lightweight-charts） */
-.kline-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.kline-tabs {
-  display: flex;
-  gap: 2px;
-  align-self: flex-end;
-  padding: 2px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-}
-
-.kline-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border: none;
-  border-radius: 3px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
-}
-
-.kline-tab:hover {
-  background: var(--bg-hover);
-}
-
-.kline-tab.active {
-  background: var(--bg);
-  color: var(--text-primary);
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgba(15, 15, 15, 0.06);
-}
-
-.kline-tab-count {
-  font-size: 9.5px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.kline-canvas {
-  width: 100%;
-}
-
-.kline-placeholder {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 18px;
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--radius-sm);
-  color: var(--text-muted);
-  font-size: 11.5px;
-  text-align: center;
 }
 
 .kline-empty {
@@ -950,73 +881,6 @@ a {
   display: flex;
   flex-direction: column;
   gap: 10px;
-}
-
-/* Side Peek Drawer */
-.drawer-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(15, 15, 15, 0.16);
-  z-index: 40;
-}
-
-.drawer {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: min(490px, 94vw);
-  background: var(--bg);
-  border-left: 1px solid var(--border);
-  box-shadow: -8px 0 28px rgba(15, 15, 15, 0.08);
-  z-index: 50;
-  display: flex;
-  flex-direction: column;
-}
-
-.drawer-topbar {
-  height: 44px;
-  padding: 0 14px;
-  border-bottom: 1px solid var(--border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-shrink: 0;
-}
-
-.drawer-content {
-  flex: 1;
-  overflow-y: auto;
-  padding: 18px 20px 32px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.prop-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 12px;
-}
-
-.prop-row {
-  display: grid;
-  grid-template-columns: 96px 1fr;
-  gap: 8px;
-  align-items: baseline;
-}
-
-.prop-key {
-  color: var(--text-muted);
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.prop-val {
-  color: var(--text-primary);
-  min-width: 0;
 }
 
 /* Weight Simulator */
