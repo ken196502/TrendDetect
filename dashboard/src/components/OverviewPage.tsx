@@ -4,7 +4,6 @@ import {
   ArrowRight,
   BookOpen,
   Compass,
-  Crown,
   Database,
   ExternalLink,
   Flame,
@@ -372,12 +371,11 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ data, onNavigate }) 
                       #{p.rank}
                     </td>
                     <td>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                         <span style={{ fontWeight: 600 }}>{p.name}</span>
                         {isLeader && (
-                          <span className="tag tag-blue" style={{ padding: '0 4px', fontSize: 10 }}>
-                            <Crown size={9} />
-                            龙头
+                          <span className="leader-badge" title="报告点名龙头" aria-label="报告点名龙头">
+                            🐲
                           </span>
                         )}
                         <a

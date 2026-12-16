@@ -631,7 +631,7 @@ export const App: React.FC = () => {
           )}
         </header>
 
-        <main className="content-container">
+        <main className={`content-container ${route.kind === 'picks' || route.kind === 'sector' ? 'wide-container' : ''}`}>
           {route.kind === 'overview' && (
             <OverviewPage data={data} onNavigate={navigateAndCloseMobile} />
           )}

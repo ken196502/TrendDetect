@@ -3,20 +3,20 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
-  Crown,
   Download,
   ExternalLink,
   FileSpreadsheet,
   Filter,
   RotateCcw,
-  Search,
   ShieldCheck,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
 import type { Tier, WeeklyPick, WeeklyPicksData } from '../types';
 import { MiniKline } from './MiniKline';
+import { StockDetailPanel } from './StockDetailPanel';
 import { csvDownloadUrl } from '../utils/dataSource';
+import { useIsWideScreen } from '../utils/useMediaQuery';
 import {
   exportFilteredPicksCsv,
   formatNetAmtWan,
@@ -69,12 +69,13 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
   onDateFilterChange,
 }) => {
   const { picks, sectors, params } = data;
+  const isWide = useIsWideScreen();
 
-  const [query, setQuery] = React.useState('');
   const [minBoards, setMinBoards] = React.useState<number>(0);
   const [hideHighRisk, setHideHighRisk] = React.useState<boolean>(false);
   const [sortKey, setSortKey] = React.useState<SortKey>('finalScore');
   const [sortDir, setSortDir] = React.useState<'asc' | 'desc'>('desc');
+  const [selectedCode, setSelectedCode] = React.useState<string | null>(null);
 
   // Optional custom weight simulator
   const [showWeights, setShowWeights] = React.useState(false);
@@ -122,7 +123,6 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
   }, [picks]);
 
   const filteredPicks = React.useMemo(() => {
-    const q = query.trim().toLowerCase();
     const list = picks.filter((p) => {
       if (view === 'focus' && p.tier !== '主攻') return false;
       if (view === 'watch' && p.tier !== '观察') return false;
@@ -143,11 +143,6 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
       if (dateFilter && p.latestLimitUpDate !== dateFilter) return false;
       if (minBoards > 0 && p.maxBoardCount < minBoards) return false;
       if (hideHighRisk && (p.positionStage === '高位预警' || p.maxBoardCount >= 3)) return false;
-
-      if (q) {
-        const hay = `${p.code} ${p.name} ${p.latestReason} ${p.latestSectors} ${p.matchedSector?.sector ?? ''} ${p.lhbControl?.latestSignalTag ?? ''} ${p.lhbControl?.controlLevel ?? ''} ${p.tags.join(' ')}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
 
       return true;
     });
@@ -171,7 +166,23 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
       }
       return ((va as number) - (vb as number)) * dir;
     });
-  }, [picks, view, sectorFilter, dateFilter, minBoards, hideHighRisk, query, sortKey, sortDir, computeScore]);
+  }, [picks, view, sectorFilter, dateFilter, minBoards, hideHighRisk, sortKey, sortDir, computeScore]);
+
+  const activePick = React.useMemo(() => {
+    if (filteredPicks.length === 0) return null;
+    if (selectedCode) {
+      const found = filteredPicks.find((p) => p.code === selectedCode);
+      if (found) return found;
+    }
+    return filteredPicks[0];
+  }, [filteredPicks, selectedCode]);
+
+  const activeIdx = React.useMemo(
+    () => (activePick ? filteredPicks.findIndex((p) => p.code === activePick.code) : -1),
+    [filteredPicks, activePick],
+  );
+  const prevPick = activeIdx > 0 ? filteredPicks[activeIdx - 1] : null;
+  const nextPick = activeIdx >= 0 && activeIdx < filteredPicks.length - 1 ? filteredPicks[activeIdx + 1] : null;
 
   const handleSort = (key: SortKey) => {
     if (sortKey === key) {
@@ -196,7 +207,7 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
     { key: 'unmatched', label: '未命中高动量', count: viewCounts.unmatched },
   ];
 
-  const hasActiveFilters = Boolean(query || sectorFilter || dateFilter || minBoards > 0 || hideHighRisk || view !== 'all');
+  const hasActiveFilters = Boolean(sectorFilter || dateFilter || minBoards > 0 || hideHighRisk || view !== 'all');
 
   return (
     <div className="section-block" style={{ gap: 10 }}>
@@ -308,17 +319,6 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
 
         {/* Filter Bar */}
         <div className="db-filters">
-          <div className="input-wrap">
-            <Search size={13} className="input-icon" />
-            <input
-              type="text"
-              className="input"
-              placeholder="搜索代码、名称、涨停原因、概念..."
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </div>
-
           <select
             className="select"
             value={sectorFilter}
@@ -377,7 +377,6 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
               className="btn btn-ghost"
               onClick={() => {
                 onViewChange('all');
-                setQuery('');
                 onSectorFilterChange('');
                 onDateFilterChange('');
                 setMinBoards(0);
@@ -391,15 +390,17 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
         </div>
       </div>
 
-      {/* Main Dense Table */}
-      <div className="table-wrap" style={{ maxHeight: 620, overflowY: 'auto' }}>
-        <table className="notion-table">
-          <thead>
-            <tr>
-              <th className="sortable" onClick={() => handleSort('rank')} style={{ width: 52 }}>
-                <span className="th-inner">排名 {renderSortIcon('rank')}</span>
-              </th>
-              <th style={{ minWidth: 126 }}>股票</th>
+      {/* Main Dense Table + Widescreen Right Detail Sidebar */}
+      <div className={isWide ? 'master-detail-layout' : undefined}>
+        <div className={isWide ? 'master-pane' : undefined}>
+          <div className="table-wrap" style={{ maxHeight: isWide ? 'calc(100vh - 200px)' : 620, overflowY: 'auto' }}>
+            <table className="notion-table">
+              <thead>
+                <tr>
+                  <th className="sortable" onClick={() => handleSort('rank')} style={{ width: 52 }}>
+                    <span className="th-inner">排名 {renderSortIcon('rank')}</span>
+                  </th>
+                  <th style={{ minWidth: 108 }}>股票</th>
               <th className="sortable text-right" onClick={() => handleSort('finalScore')} style={{ width: 92 }}>
                 <span className="th-inner">{isCustomWeights ? '试算分' : '综合分'} {renderSortIcon('finalScore')}</span>
               </th>
@@ -456,27 +457,37 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
                 const isLeader = p.matchedSector?.isDirectLeader || p.tags.includes('报告点名龙头');
                 const hasAvoidTag = p.tags.includes('含规避题材');
                 const xueqiuUrl = getXueqiuStockUrl(p.code);
+                const isSelected = isWide && activePick?.code === p.code;
                 return (
                   <tr
                     key={p.code}
-                    className="clickable-row"
-                    onClick={() => onSelectPick(p)}
-                    title={`点击进入个股深度详情：${p.name} (${p.code})`}
+                    className={`clickable-row ${isSelected ? 'is-selected' : ''}`}
+                    onClick={() => {
+                      if (isWide) {
+                        setSelectedCode(p.code);
+                      } else {
+                        onSelectPick(p);
+                      }
+                    }}
+                    title={
+                      isWide
+                        ? `在右侧栏查看详情：${p.name} (${p.code})`
+                        : `点击进入个股深度详情：${p.name} (${p.code})`
+                    }
                   >
                     <td className="mono" style={{ color: 'var(--text-muted)' }}>
                       #{p.rank}
                     </td>
                     <td>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                         <span style={{ fontWeight: 600 }}>{p.name}</span>
                         {isLeader && (
                           <span
-                            className="tag tag-blue"
-                            style={{ padding: '0 4px', fontSize: 10 }}
+                            className="leader-badge"
                             title="报告点名龙头"
+                            aria-label="报告点名龙头"
                           >
-                            <Crown size={9} />
-                            龙头
+                            🐲
                           </span>
                         )}
                         <a
@@ -638,6 +649,24 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
             )}
           </tbody>
         </table>
+      </div>
+        </div>
+
+        {isWide && activePick && (
+          <div className="detail-sidebar-pane">
+            <StockDetailPanel
+              data={data}
+              pick={activePick}
+              mode="sidebar"
+              onOpenSector={onOpenSector}
+              onOpenFullPage={() => onSelectPick(activePick)}
+              onPrev={prevPick ? () => setSelectedCode(prevPick.code) : undefined}
+              onNext={nextPick ? () => setSelectedCode(nextPick.code) : undefined}
+              prevTitle={prevPick ? `上一只：${prevPick.name}` : '已是第一只'}
+              nextTitle={nextPick ? `下一只：${nextPick.name}` : '已是最后一只'}
+            />
+          </div>
+        )}
       </div>
     </div>
   );
