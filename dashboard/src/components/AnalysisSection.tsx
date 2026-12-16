@@ -1,8 +1,6 @@
 import React from 'react';
 import {
-  AlertTriangle,
-  ChevronDown,
-  ChevronRight,
+  ArrowRight,
   Compass,
   Crosshair,
   Globe,
@@ -23,6 +21,7 @@ import { CitationText } from './CitationText';
 interface AnalysisSectionProps {
   data: WeeklyPicksData;
   onSelectPick: (pick: WeeklyPick) => void;
+  onOpenSector: (sector: string) => void;
 }
 
 const TIER_DOT_COLORS: Record<Tier, string> = {
@@ -32,21 +31,11 @@ const TIER_DOT_COLORS: Record<Tier, string> = {
   未命中: '#9b9a97',
 };
 
-export const AnalysisSection: React.FC<AnalysisSectionProps> = ({ data, onSelectPick }) => {
+export const AnalysisSection: React.FC<AnalysisSectionProps> = ({ data, onSelectPick, onOpenSector }) => {
   const { globalMarket, conclusion, sectors, picks, references } = data;
   const activeDimKeys = React.useMemo(() => getActiveDimensionKeys(sectors), [sectors]);
-  const [expandedSectors, setExpandedSectors] = React.useState<Record<string, boolean>>(() => {
-    const init: Record<string, boolean> = {};
-    if (sectors[0]) init[sectors[0].sector] = true;
-    if (sectors[1]) init[sectors[1].sector] = true;
-    return init;
-  });
   const [hoveredPick, setHoveredPick] = React.useState<WeeklyPick | null>(null);
   const [scatterTierFilter, setScatterTierFilter] = React.useState<Tier | 'ALL'>('ALL');
-
-  const toggleSector = (name: string) => {
-    setExpandedSectors((prev) => ({ ...prev, [name]: !prev[name] }));
-  };
 
   const scatterPicks = React.useMemo(() => {
     if (scatterTierFilter === 'ALL') return picks;
@@ -321,7 +310,7 @@ export const AnalysisSection: React.FC<AnalysisSectionProps> = ({ data, onSelect
                 ))}
               </div>
               <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                圆点大小代表近 2 周最高连板高度，点击任意点位将在新窗口打开雪球个股页。
+                圆点大小代表近 2 周最高连板高度，点击任意点位可进入该个股深度详情页。
               </div>
 
               {hoveredPick ? (
@@ -373,34 +362,29 @@ export const AnalysisSection: React.FC<AnalysisSectionProps> = ({ data, onSelect
         </div>
       </div>
 
-      {/* Sectors Detailed Multi-Dim Breakdown (Notion Toggle List) */}
+      {/* Sectors Drill-Down Cards */}
       <div className="section-block">
         <div className="section-heading">
           <h2 className="section-title">
             <TrendingUp size={15} />
-            热点板块 {activeDimKeys.length} 维深度拆解
+            热点板块 {activeDimKeys.length} 维拆解直达
           </h2>
-          <span className="section-subtitle">点击展开每条评分依据与风险提示，文中数字角标可直接跳转原始信源</span>
+          <span className="section-subtitle">点击任一板块进入独立深度详情页查看全部维度评分、风险提示与关联个股</span>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div className="grid-2">
           {sectors.map((sec) => {
-            const isOpen = !!expandedSectors[sec.sector];
             const tier = getSectorTier(sec.sector, conclusion);
             const secMax = getSectorMaxScore(sec.scores);
             return (
-              <div key={sec.sector} className="toggle-item">
-                <button
-                  type="button"
-                  className="toggle-header"
-                  onClick={() => toggleSector(sec.sector)}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                    {isOpen ? (
-                      <ChevronDown size={14} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
-                    ) : (
-                      <ChevronRight size={14} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
-                    )}
+              <div
+                key={sec.sector}
+                className="card interactive-card"
+                style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+                onClick={() => onOpenSector(sec.sector)}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
                     <span className="mono" style={{ color: 'var(--text-muted)', fontSize: 11.5 }}>
                       #{sec.rank}
                     </span>
@@ -410,101 +394,41 @@ export const AnalysisSection: React.FC<AnalysisSectionProps> = ({ data, onSelect
                       {tier}
                     </span>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
-                    <span className="mono" style={{ fontSize: 12, fontWeight: 600 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                    <span className="mono" style={{ fontSize: 12, fontWeight: 700 }}>
                       {sec.total_score}/{secMax}
                     </span>
-                    <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                      均分 {sec.average_score.toFixed(1)}
-                    </span>
+                    <ArrowRight size={13} style={{ color: 'var(--text-muted)' }} />
                   </div>
-                </button>
+                </div>
 
-                {isOpen && (
-                  <div className="toggle-body">
-                    <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-                      <strong style={{ color: 'var(--text-primary)' }}>龙头与催化：</strong>
-                      <CitationText text={sec.leaders_or_catalyst} references={references} />
-                    </div>
+                <div
+                  style={{
+                    fontSize: 12,
+                    color: 'var(--text-secondary)',
+                    lineHeight: 1.55,
+                    display: '-webkit-box',
+                    WebkitLineClamp: 2,
+                    WebkitBoxOrient: 'vertical',
+                    overflow: 'hidden',
+                  }}
+                >
+                  {sec.leaders_or_catalyst.replace(/\[\d+\]/g, '')}
+                </div>
 
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                      {activeDimKeys.map((k) => {
-                        const dim = sec.scores[k];
-                        if (!dim) return null;
-                        return (
-                          <div
-                            key={k}
-                            style={{
-                              display: 'grid',
-                              gridTemplateColumns: '84px 54px 1fr',
-                              gap: 10,
-                              alignItems: 'baseline',
-                              fontSize: 12,
-                              background: 'var(--bg)',
-                              border: '1px solid var(--border)',
-                              borderRadius: 'var(--radius-sm)',
-                              padding: '6px 10px',
-                            }}
-                          >
-                            <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
-                              {DIMENSION_LABELS[k]}
-                            </span>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                              <span className="mono" style={{ fontWeight: 600 }}>
-                                {dim.score}/5
-                              </span>
-                              <div
-                                style={{
-                                  width: 24,
-                                  height: 4,
-                                  background: 'var(--border)',
-                                  borderRadius: 99,
-                                  overflow: 'hidden',
-                                }}
-                              >
-                                <div
-                                  style={{
-                                    width: `${(dim.score / 5) * 100}%`,
-                                    height: '100%',
-                                    background:
-                                      dim.score >= 4
-                                        ? '#2f7d4d'
-                                        : dim.score <= 2
-                                          ? '#df5452'
-                                          : '#6b6a65',
-                                  }}
-                                />
-                              </div>
-                            </div>
-                            <span style={{ color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-                              <CitationText text={dim.reason} references={references} />
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'flex-start',
-                        gap: 6,
-                        fontSize: 12,
-                        color: '#93291e',
-                        background: '#fff5f4',
-                        border: '1px solid #f7dcd8',
-                        borderRadius: 'var(--radius-sm)',
-                        padding: '7px 10px',
-                      }}
-                    >
-                      <AlertTriangle size={13} style={{ marginTop: 2, flexShrink: 0 }} />
-                      <span>
-                        <strong>风险提示：</strong>
-                        <CitationText text={sec.risk} references={references} />
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                  {activeDimKeys.map((k) => {
+                    const dim = sec.scores[k];
+                    if (!dim) return null;
+                    const cls =
+                      dim.score >= 4 ? 'tag tag-green' : dim.score <= 2 ? 'tag tag-red' : 'tag tag-gray';
+                    return (
+                      <span key={k} className={cls} style={{ fontSize: 10.5 }}>
+                        {DIMENSION_LABELS[k]} {dim.score}
                       </span>
-                    </div>
-                  </div>
-                )}
+                    );
+                  })}
+                </div>
               </div>
             );
           })}

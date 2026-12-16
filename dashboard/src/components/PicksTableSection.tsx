@@ -29,7 +29,9 @@ import {
   getXueqiuStockUrl,
 } from '../utils/format';
 
-export type PicksViewKey = 'all' | 'focus' | 'leaders' | 'watch' | 'avoid' | 'unmatched';
+import type { PicksViewKey } from '../utils/router';
+
+export type { PicksViewKey };
 
 type SortKey =
   | 'rank'
@@ -46,6 +48,9 @@ type SortKey =
 interface PicksTableSectionProps {
   data: WeeklyPicksData;
   onSelectPick: (pick: WeeklyPick) => void;
+  onOpenSector: (sector: string) => void;
+  view: PicksViewKey;
+  onViewChange: (view: PicksViewKey) => void;
   sectorFilter: string;
   onSectorFilterChange: (sector: string) => void;
   dateFilter: string;
@@ -55,6 +60,9 @@ interface PicksTableSectionProps {
 export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
   data,
   onSelectPick,
+  onOpenSector,
+  view,
+  onViewChange,
   sectorFilter,
   onSectorFilterChange,
   dateFilter,
@@ -62,7 +70,6 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
 }) => {
   const { picks, sectors, params } = data;
 
-  const [view, setView] = React.useState<PicksViewKey>('all');
   const [query, setQuery] = React.useState('');
   const [minBoards, setMinBoards] = React.useState<number>(0);
   const [hideHighRisk, setHideHighRisk] = React.useState<boolean>(false);
@@ -238,7 +245,7 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
                 key={tab.key}
                 type="button"
                 className={`db-view-tab ${view === tab.key ? 'active' : ''}`}
-                onClick={() => setView(tab.key)}
+                onClick={() => onViewChange(tab.key)}
               >
                 <span>{tab.label}</span>
                 <span className="db-view-count">{tab.count}</span>
@@ -369,7 +376,7 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
               type="button"
               className="btn btn-ghost"
               onClick={() => {
-                setView('all');
+                onViewChange('all');
                 setQuery('');
                 onSectorFilterChange('');
                 onDateFilterChange('');
@@ -454,28 +461,14 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
                     key={p.code}
                     className="clickable-row"
                     onClick={() => onSelectPick(p)}
-                    title={`点击在新窗口打开雪球：${p.name} (${p.code})`}
+                    title={`点击进入个股深度详情：${p.name} (${p.code})`}
                   >
                     <td className="mono" style={{ color: 'var(--text-muted)' }}>
                       #{p.rank}
                     </td>
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                        <a
-                          href={xueqiuUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          style={{
-                            fontWeight: 600,
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 4,
-                          }}
-                        >
-                          <span>{p.name}</span>
-                          <ExternalLink size={11} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
-                        </a>
+                        <span style={{ fontWeight: 600 }}>{p.name}</span>
                         {isLeader && (
                           <span
                             className="tag tag-blue"
@@ -486,6 +479,16 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
                             龙头
                           </span>
                         )}
+                        <a
+                          href={xueqiuUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="icon-link-subtle"
+                          title={`在新窗口打开雪球：${p.name} (${p.code})`}
+                        >
+                          <ExternalLink size={11} />
+                        </a>
                       </div>
                       <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                         {p.code}
@@ -542,9 +545,24 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
                           <span className="tag-dot" />
                           {p.tier}
                         </span>
-                        <span style={{ fontSize: 11.5, color: 'var(--text-primary)' }}>
-                          {p.matchedSector?.sector ?? '未命中主线'}
-                        </span>
+                        {p.matchedSector ? (
+                          <button
+                            type="button"
+                            className="inline-text-link"
+                            style={{ fontSize: 11.5 }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenSector(p.matchedSector!.sector);
+                            }}
+                            title={`进入板块详情：${p.matchedSector.sector}`}
+                          >
+                            {p.matchedSector.sector}
+                          </button>
+                        ) : (
+                          <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                            未命中主线
+                          </span>
+                        )}
                         {hasAvoidTag && (
                           <span className="tag tag-red" style={{ padding: '0 4px', fontSize: 10 }}>
                             含规避

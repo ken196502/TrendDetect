@@ -16,17 +16,20 @@ import {
   getSectorMaxScore,
   getSectorTier,
   getTierTagClass,
-  getXueqiuStockUrl,
 } from '../utils/format';
 
 interface RotationSectionProps {
   data: WeeklyPicksData;
-  onFilterBySector: (sector: string, date?: string) => void;
+  onOpenSector: (sector: string, date?: string) => void;
+  onOpenStock: (code: string, from?: string) => void;
+  onFilterUnmatched: (date?: string) => void;
 }
 
 export const RotationSection: React.FC<RotationSectionProps> = ({
   data,
-  onFilterBySector,
+  onOpenSector,
+  onOpenStock,
+  onFilterUnmatched,
 }) => {
   const { sectors, conclusion, picks } = data;
   const activeDimKeys = React.useMemo(() => getActiveDimensionKeys(sectors), [sectors]);
@@ -152,7 +155,7 @@ export const RotationSection: React.FC<RotationSectionProps> = ({
             主线轮动梯队
           </h2>
           <span className="section-subtitle">
-            按 {activeDimKeys.length} 维评分与资金共识划分三层定位，点击板块可联动筛选榜单
+            按 {activeDimKeys.length} 维评分与资金共识划分三层定位，点击板块进入深度详情
           </span>
         </div>
 
@@ -187,7 +190,7 @@ export const RotationSection: React.FC<RotationSectionProps> = ({
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                         <button
                           type="button"
-                          onClick={() => onFilterBySector(sectorName)}
+                          onClick={() => onOpenSector(sectorName)}
                           style={{
                             border: 'none',
                             background: 'transparent',
@@ -200,7 +203,7 @@ export const RotationSection: React.FC<RotationSectionProps> = ({
                             gap: 4,
                             textAlign: 'left',
                           }}
-                          title="点击在下方潜力榜单中筛选该板块"
+                          title="点击进入该板块深度详情页"
                         >
                           {sectorName}
                           <ArrowRight size={12} style={{ color: 'var(--text-muted)' }} />
@@ -229,11 +232,10 @@ export const RotationSection: React.FC<RotationSectionProps> = ({
                       {stat && stat.topPicks.length > 0 && (
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                           {stat.topPicks.map((p) => (
-                            <a
+                            <button
                               key={p.code}
-                              href={getXueqiuStockUrl(p.code)}
-                              target="_blank"
-                              rel="noopener noreferrer"
+                              type="button"
+                              onClick={() => onOpenStock(p.code, `sector:${sectorName}`)}
                               className="btn"
                               style={{
                                 padding: '1px 6px',
@@ -241,13 +243,13 @@ export const RotationSection: React.FC<RotationSectionProps> = ({
                                 height: 22,
                                 background: 'var(--bg)',
                               }}
-                              title={`在新窗口打开雪球：${p.name} (${p.code})`}
+                              title={`查看个股深度详情：${p.name} (${p.code})`}
                             >
                               <span>{p.name}</span>
                               <span className="mono" style={{ color: 'var(--text-muted)' }}>
                                 {p.finalScore.toFixed(0)}
                               </span>
-                            </a>
+                            </button>
                           ))}
                         </div>
                       )}
@@ -293,7 +295,16 @@ export const RotationSection: React.FC<RotationSectionProps> = ({
                   <tr key={row}>
                     <td className="sector-col">
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                        <span>{row}</span>
+                        <button
+                          type="button"
+                          className="inline-text-link"
+                          style={{ fontWeight: 500, fontSize: 11.5 }}
+                          onClick={() =>
+                            row === '未命中主线' ? onFilterUnmatched() : onOpenSector(row)
+                          }
+                        >
+                          {row}
+                        </button>
                         <span className={getTierTagClass(tier)} style={{ fontSize: 10, padding: '0 4px' }}>
                           {tier}
                         </span>
@@ -312,10 +323,14 @@ export const RotationSection: React.FC<RotationSectionProps> = ({
                           }}
                           onClick={() => {
                             if (count > 0) {
-                              onFilterBySector(row === '未命中主线' ? '__unmatched__' : row, d);
+                              if (row === '未命中主线') {
+                                onFilterUnmatched(d);
+                              } else {
+                                onOpenSector(row, d);
+                              }
                             }
                           }}
-                          title={count > 0 ? `${row} · ${d}：${count} 只标的最近涨停（点击筛选）` : `${row} · ${d}：0`}
+                          title={count > 0 ? `${row} · ${d}：${count} 只标的最近涨停（点击查看详情）` : `${row} · ${d}：0`}
                         >
                           {count > 0 ? count : '·'}
                         </td>
@@ -390,7 +405,8 @@ export const RotationSection: React.FC<RotationSectionProps> = ({
                   <tr
                     key={sec.sector}
                     className="clickable-row"
-                    onClick={() => onFilterBySector(sec.sector)}
+                    onClick={() => onOpenSector(sec.sector)}
+                    title={`进入板块详情：${sec.sector}`}
                   >
                     <td className="mono" style={{ color: 'var(--text-muted)' }}>
                       #{sec.rank}

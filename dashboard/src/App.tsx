@@ -1,8 +1,10 @@
 import React from 'react';
 import {
   Activity,
-  BarChart3,
+  ArrowLeft,
+  BookOpen,
   ChevronDown,
+  ChevronRight,
   Clock,
   Compass,
   Database,
@@ -16,19 +18,34 @@ import {
 } from 'lucide-react';
 import type { WeeklyPick, WeeklyPicksData } from './types';
 import { csvDownloadUrl, fetchWeeklyPicks } from './utils/dataSource';
-import { formatDateTime, getSectorMaxScore, getSectorTier, getXueqiuStockUrl, openXueqiuStock } from './utils/format';
+import { formatDateTime, getSectorMaxScore, getSectorTier } from './utils/format';
+import {
+  getActivePrimarySection,
+  useAppRouter,
+  type AppRoute,
+  type PicksViewKey,
+  type PrimarySection,
+} from './utils/router';
+import { OverviewPage } from './components/OverviewPage';
 import { RotationSection } from './components/RotationSection';
 import { AnalysisSection } from './components/AnalysisSection';
 import { PicksTableSection } from './components/PicksTableSection';
 import { ReferencesSection } from './components/ReferencesSection';
+import { SectorDetailPage } from './components/SectorDetailPage';
+import { StockDetailPage } from './components/StockDetailPage';
 
-type NavTab = 'overview' | 'rotation' | 'analysis' | 'picks';
+interface BreadcrumbItem {
+  label: string;
+  route?: AppRoute;
+  icon?: React.ReactNode;
+}
 
-const NAV_ITEMS: { key: NavTab; label: string; icon: React.ReactNode }[] = [
-  { key: 'overview', label: '总览全景', icon: <LayoutDashboard size={14} /> },
+const NAV_ITEMS: { key: PrimarySection; label: string; icon: React.ReactNode }[] = [
+  { key: 'overview', label: '总览首页', icon: <LayoutDashboard size={14} /> },
   { key: 'rotation', label: '板块轮动', icon: <Layers size={14} /> },
-  { key: 'analysis', label: '宏观与分析', icon: <Compass size={14} /> },
+  { key: 'analysis', label: '宏观与策略', icon: <Compass size={14} /> },
   { key: 'picks', label: '下周潜力榜单', icon: <Database size={14} /> },
+  { key: 'references', label: '参考信源', icon: <BookOpen size={14} /> },
 ];
 
 export const App: React.FC = () => {
@@ -36,13 +53,9 @@ export const App: React.FC = () => {
   const [loading, setLoading] = React.useState(true);
   const [refreshing, setRefreshing] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-
-  const [activeTab, setActiveTab] = React.useState<NavTab>('overview');
-  const [sectorFilter, setSectorFilter] = React.useState<string>('');
-  const [dateFilter, setDateFilter] = React.useState<string>('');
   const [mobileHeaderOpen, setMobileHeaderOpen] = React.useState(false);
 
-  const picksRef = React.useRef<HTMLDivElement | null>(null);
+  const { route, navigate, goBack } = useAppRouter();
 
   React.useEffect(() => {
     if (!mobileHeaderOpen) return;
@@ -84,21 +97,71 @@ export const App: React.FC = () => {
     }
   }, [fetchData]);
 
-  const handleFilterBySector = (sector: string, date?: string) => {
-    setSectorFilter(sector);
-    setDateFilter(date ?? '');
-    setMobileHeaderOpen(false);
-    if (activeTab === 'rotation' || activeTab === 'analysis') {
-      setActiveTab('picks');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    } else if (picksRef.current) {
-      picksRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  };
+  const navigateAndCloseMobile = React.useCallback(
+    (next: AppRoute, options?: { replace?: boolean; preserveScroll?: boolean }) => {
+      setMobileHeaderOpen(false);
+      navigate(next, options);
+    },
+    [navigate],
+  );
 
-  const handleSelectPick = React.useCallback((pick: WeeklyPick) => {
-    openXueqiuStock(pick.code);
-  }, []);
+  const navigatePrimary = React.useCallback(
+    (section: PrimarySection) => {
+      navigateAndCloseMobile({ kind: section } as AppRoute);
+    },
+    [navigateAndCloseMobile],
+  );
+
+  const handleOpenSector = React.useCallback(
+    (sector: string, date?: string) => {
+      navigateAndCloseMobile({ kind: 'sector', sector, date });
+    },
+    [navigateAndCloseMobile],
+  );
+
+  const handleOpenStockByCode = React.useCallback(
+    (code: string, from?: string) => {
+      navigateAndCloseMobile({ kind: 'stock', code, from });
+    },
+    [navigateAndCloseMobile],
+  );
+
+  const handleOpenStockFromPicks = React.useCallback(
+    (pick: WeeklyPick) => {
+      navigateAndCloseMobile({ kind: 'stock', code: pick.code, from: 'picks' });
+    },
+    [navigateAndCloseMobile],
+  );
+
+  const handleOpenStockFromAnalysis = React.useCallback(
+    (pick: WeeklyPick) => {
+      navigateAndCloseMobile({ kind: 'stock', code: pick.code, from: 'analysis' });
+    },
+    [navigateAndCloseMobile],
+  );
+
+  const handleFilterUnmatched = React.useCallback(
+    (date?: string) => {
+      navigateAndCloseMobile({ kind: 'picks', sector: '__unmatched__', date });
+    },
+    [navigateAndCloseMobile],
+  );
+
+  const updatePicksFilters = React.useCallback(
+    (patch: { view?: PicksViewKey; sector?: string; date?: string }) => {
+      if (route.kind !== 'picks') return;
+      navigate(
+        {
+          kind: 'picks',
+          view: patch.view !== undefined ? patch.view : route.view,
+          sector: patch.sector !== undefined ? patch.sector || undefined : route.sector,
+          date: patch.date !== undefined ? patch.date || undefined : route.date,
+        },
+        { replace: true, preserveScroll: true },
+      );
+    },
+    [route, navigate],
+  );
 
   if (loading) {
     return (
@@ -127,55 +190,145 @@ export const App: React.FC = () => {
     );
   }
 
-  const pageTitleMap: Record<NavTab, { title: string; icon: React.ReactNode }> = {
-    overview: { title: '总览全景', icon: <BarChart3 size={14} strokeWidth={2.2} /> },
-    rotation: { title: '板块轮动', icon: <Layers size={14} strokeWidth={2.2} /> },
-    analysis: { title: '宏观与策略分析', icon: <Compass size={14} strokeWidth={2.2} /> },
-    picks: { title: '下周潜力榜单', icon: <Database size={14} strokeWidth={2.2} /> },
-  };
-  const activePage = pageTitleMap[activeTab];
+  const activeSection = getActivePrimarySection(route);
+  const isDetailRoute = route.kind === 'sector' || route.kind === 'stock';
+
+  // Compute fallback parent route & hierarchical breadcrumbs
+  const currentStock =
+    route.kind === 'stock' ? data.picks.find((p) => p.code === route.code) : undefined;
+
+  const parentFallback: AppRoute = (() => {
+    if (route.kind === 'sector') return { kind: 'rotation' };
+    if (route.kind === 'stock') {
+      if (route.from?.startsWith('sector:')) {
+        return { kind: 'sector', sector: route.from.slice('sector:'.length) };
+      }
+      if (route.from === 'overview') return { kind: 'overview' };
+      if (route.from === 'analysis') return { kind: 'analysis' };
+      return { kind: 'picks' };
+    }
+    return { kind: 'overview' };
+  })();
+
+  const breadcrumbs: BreadcrumbItem[] = (() => {
+    switch (route.kind) {
+      case 'overview':
+        return [{ label: '总览首页', icon: <LayoutDashboard size={14} strokeWidth={2.2} /> }];
+      case 'rotation':
+        return [
+          { label: '总览', route: { kind: 'overview' } },
+          { label: '板块轮动', icon: <Layers size={14} strokeWidth={2.2} /> },
+        ];
+      case 'analysis':
+        return [
+          { label: '总览', route: { kind: 'overview' } },
+          { label: '宏观与策略', icon: <Compass size={14} strokeWidth={2.2} /> },
+        ];
+      case 'picks':
+        return [
+          { label: '总览', route: { kind: 'overview' } },
+          { label: '下周潜力榜单', icon: <Database size={14} strokeWidth={2.2} /> },
+        ];
+      case 'references':
+        return [
+          { label: '总览', route: { kind: 'overview' } },
+          { label: '参考信源', icon: <BookOpen size={14} strokeWidth={2.2} /> },
+        ];
+      case 'sector':
+        return [
+          { label: '总览', route: { kind: 'overview' } },
+          { label: '板块轮动', route: { kind: 'rotation' } },
+          { label: route.sector },
+        ];
+      case 'stock': {
+        const stockLabel = currentStock ? `${currentStock.name} (${currentStock.code})` : route.code;
+        if (route.from?.startsWith('sector:')) {
+          const secName = route.from.slice('sector:'.length);
+          return [
+            { label: '总览', route: { kind: 'overview' } },
+            { label: '板块轮动', route: { kind: 'rotation' } },
+            { label: secName, route: { kind: 'sector', sector: secName } },
+            { label: stockLabel },
+          ];
+        }
+        if (route.from === 'analysis') {
+          return [
+            { label: '总览', route: { kind: 'overview' } },
+            { label: '宏观与策略', route: { kind: 'analysis' } },
+            { label: stockLabel },
+          ];
+        }
+        if (route.from === 'overview') {
+          return [
+            { label: '总览', route: { kind: 'overview' } },
+            { label: stockLabel },
+          ];
+        }
+        return [
+          { label: '总览', route: { kind: 'overview' } },
+          { label: '下周潜力榜单', route: { kind: 'picks' } },
+          { label: stockLabel },
+        ];
+      }
+    }
+  })();
+
+  const currentTitle = breadcrumbs[breadcrumbs.length - 1]?.label ?? '总览首页';
 
   return (
     <div className="app-shell">
       {/* Left Notion Sidebar */}
       <aside className="sidebar">
-        <div className="sidebar-brand">
+        <button
+          type="button"
+          className="sidebar-brand sidebar-brand-btn"
+          onClick={() => navigatePrimary('overview')}
+          title="返回总览首页"
+        >
           <div className="sidebar-brand-icon">
             <TrendingUp size={13} />
           </div>
-          <div style={{ minWidth: 0 }}>
+          <div style={{ minWidth: 0, textAlign: 'left' }}>
             <div className="sidebar-brand-title">TrendDetect</div>
             <div className="sidebar-brand-sub">Weekly Picks Dashboard</div>
           </div>
-        </div>
+        </button>
 
-        <div className="sidebar-section-label">工作区视图</div>
+        <div className="sidebar-section-label">工作区导航</div>
         <nav style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-          {NAV_ITEMS.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              className={`nav-item ${activeTab === item.key ? 'active' : ''}`}
-              onClick={() => {
-                setActiveTab(item.key);
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-            >
-              <span className="nav-item-left">
-                {item.icon}
-                <span>{item.label}</span>
-              </span>
-              {item.key === 'picks' && (
-                <span className="nav-item-count">{data.stats.outputCount}</span>
-              )}
-              {item.key === 'rotation' && (
-                <span className="nav-item-count">{data.sectors.length}</span>
-              )}
-            </button>
-          ))}
+          {NAV_ITEMS.map((item) => {
+            const isActive =
+              activeSection === item.key &&
+              !(route.kind === 'sector' && item.key === 'rotation') &&
+              !(route.kind === 'stock');
+            const isParentActive =
+              activeSection === item.key && (route.kind === 'sector' || route.kind === 'stock');
+            return (
+              <button
+                key={item.key}
+                type="button"
+                className={`nav-item ${isActive ? 'active' : isParentActive ? 'parent-active' : ''}`}
+                onClick={() => navigatePrimary(item.key)}
+              >
+                <span className="nav-item-left">
+                  {item.icon}
+                  <span>{item.label}</span>
+                </span>
+                {item.key === 'picks' && (
+                  <span className="nav-item-count">{data.stats.outputCount}</span>
+                )}
+                {item.key === 'rotation' && (
+                  <span className="nav-item-count">{data.sectors.length}</span>
+                )}
+                {item.key === 'references' && (
+                  <span className="nav-item-count">{data.references.length}</span>
+                )}
+              </button>
+            );
+          })}
         </nav>
 
-        <div className="sidebar-section-label">热点板块直达</div>
+        <div className="sidebar-section-label">热点板块详情</div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
           {data.sectors.map((sec) => {
             const tier = getSectorTier(sec.sector, data.conclusion);
@@ -185,13 +338,15 @@ export const App: React.FC = () => {
                 : tier === '观察'
                   ? 'var(--tag-amber-dot)'
                   : 'var(--tag-red-dot)';
-            const isActive = sectorFilter === sec.sector && activeTab === 'picks';
+            const isActive =
+              (route.kind === 'sector' && route.sector === sec.sector) ||
+              (route.kind === 'stock' && route.from === `sector:${sec.sector}`);
             return (
               <button
                 key={sec.sector}
                 type="button"
                 className={`nav-item ${isActive ? 'active' : ''}`}
-                onClick={() => handleFilterBySector(sec.sector)}
+                onClick={() => handleOpenSector(sec.sector)}
                 title={`${sec.sector} (${tier} · ${sec.total_score}/${getSectorMaxScore(sec.scores)})`}
               >
                 <span className="nav-item-left">
@@ -253,45 +408,86 @@ export const App: React.FC = () => {
 
         <header className={`topbar ${mobileHeaderOpen ? 'is-expanded' : ''}`}>
           <div className="topbar-row">
-            {/* Mobile clickable header trigger (sticky pinned, tap to expand) */}
-            <button
-              type="button"
-              className="topbar-mobile-trigger"
-              aria-expanded={mobileHeaderOpen}
-              aria-label={mobileHeaderOpen ? '收起顶部导航与概览' : '展开顶部导航与概览'}
-              onClick={() => setMobileHeaderOpen((prev) => !prev)}
-            >
-              <span className="topbar-mobile-title">
-                {activePage.icon}
-                <span>{activePage.title}</span>
-              </span>
-              <ChevronDown
-                size={14}
-                className={`topbar-chevron ${mobileHeaderOpen ? 'open' : ''}`}
-              />
-            </button>
-
-            {/* Desktop left area */}
-            <div className="topbar-left topbar-desktop-only">
-              <div className="breadcrumb">
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--text-primary)', fontWeight: 600, fontSize: 13 }}>
-                  {activePage.icon}
-                  {activePage.title}
+            {/* Mobile left: optional Back button + clickable header trigger */}
+            <div className="topbar-mobile-left">
+              {isDetailRoute && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-icon-only"
+                  onClick={() => goBack(parentFallback)}
+                  aria-label="返回上一级"
+                >
+                  <ArrowLeft size={15} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="topbar-mobile-trigger"
+                aria-expanded={mobileHeaderOpen}
+                aria-label={mobileHeaderOpen ? '收起顶部导航与概览' : '展开顶部导航与概览'}
+                onClick={() => setMobileHeaderOpen((prev) => !prev)}
+              >
+                <span className="topbar-mobile-title">
+                  <span>{currentTitle}</span>
                 </span>
-              </div>
-              {(activeTab === 'overview' || activeTab === 'rotation') && (
+                <ChevronDown
+                  size={14}
+                  className={`topbar-chevron ${mobileHeaderOpen ? 'open' : ''}`}
+                />
+              </button>
+            </div>
+
+            {/* Desktop left area: real clickable Breadcrumb trail */}
+            <div className="topbar-left topbar-desktop-only">
+              {isDetailRoute && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-icon-only"
+                  onClick={() => goBack(parentFallback)}
+                  title="返回上一级"
+                  aria-label="返回上一级"
+                >
+                  <ArrowLeft size={14} />
+                </button>
+              )}
+              <nav className="breadcrumb" aria-label="页面层级路径">
+                {breadcrumbs.map((crumb, idx) => {
+                  const isLast = idx === breadcrumbs.length - 1;
+                  return (
+                    <React.Fragment key={`${crumb.label}-${idx}`}>
+                      {idx > 0 && <ChevronRight size={12} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />}
+                      {isLast || !crumb.route ? (
+                        <span className="breadcrumb-current">
+                          {crumb.icon}
+                          <span>{crumb.label}</span>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="breadcrumb-link"
+                          onClick={() => navigateAndCloseMobile(crumb.route!)}
+                        >
+                          {crumb.label}
+                        </button>
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+              </nav>
+
+              {(route.kind === 'overview' || route.kind === 'rotation') && (
                 <span className="tag tag-green" style={{ fontSize: 11 }}>
                   <Flame size={10} />
                   主攻: {data.conclusion.focus_sectors.join(' / ')}
                 </span>
               )}
-              {activeTab === 'analysis' && (
+              {route.kind === 'analysis' && (
                 <span className="tag tag-red" style={{ fontSize: 11 }}>
                   <Activity size={10} />
                   {data.globalMarket.regime} · {data.globalMarket.a_share_cycle}
                 </span>
               )}
-              {activeTab === 'picks' && (
+              {route.kind === 'picks' && (
                 <span className="tag tag-gray mono" style={{ fontSize: 11 }}>
                   主攻 {data.stats.focusMatchedCount} / 观察 {data.stats.watchMatchedCount} / 规避 {data.stats.avoidMatchedCount}
                 </span>
@@ -345,31 +541,33 @@ export const App: React.FC = () => {
           {mobileHeaderOpen && (
             <div className="topbar-mobile-panel">
               <div className="topbar-mobile-section">
-                <div className="topbar-mobile-label">工作区视图</div>
+                <div className="topbar-mobile-label">工作区导航</div>
                 <div className="topbar-mobile-nav-grid">
-                  {NAV_ITEMS.map((item) => (
-                    <button
-                      key={item.key}
-                      type="button"
-                      className={`topbar-mobile-nav-btn ${activeTab === item.key ? 'active' : ''}`}
-                      onClick={() => {
-                        setActiveTab(item.key);
-                        setMobileHeaderOpen(false);
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
-                    >
-                      <span className="nav-item-left">
-                        {item.icon}
-                        <span>{item.label}</span>
-                      </span>
-                      {item.key === 'picks' && (
-                        <span className="nav-item-count">{data.stats.outputCount}</span>
-                      )}
-                      {item.key === 'rotation' && (
-                        <span className="nav-item-count">{data.sectors.length}</span>
-                      )}
-                    </button>
-                  ))}
+                  {NAV_ITEMS.map((item) => {
+                    const isActive = activeSection === item.key && !isDetailRoute;
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        className={`topbar-mobile-nav-btn ${isActive ? 'active' : ''}`}
+                        onClick={() => navigatePrimary(item.key)}
+                      >
+                        <span className="nav-item-left">
+                          {item.icon}
+                          <span>{item.label}</span>
+                        </span>
+                        {item.key === 'picks' && (
+                          <span className="nav-item-count">{data.stats.outputCount}</span>
+                        )}
+                        {item.key === 'rotation' && (
+                          <span className="nav-item-count">{data.sectors.length}</span>
+                        )}
+                        {item.key === 'references' && (
+                          <span className="nav-item-count">{data.references.length}</span>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -384,15 +582,12 @@ export const App: React.FC = () => {
                     <Activity size={10} style={{ flexShrink: 0 }} />
                     <span>{data.globalMarket.regime} · {data.globalMarket.a_share_cycle}</span>
                   </span>
-                  <span className="tag tag-gray mono">
-                    主攻 {data.stats.focusMatchedCount} / 观察 {data.stats.watchMatchedCount} / 规避 {data.stats.avoidMatchedCount}
-                  </span>
                 </div>
               </div>
 
               {data.sectors.length > 0 && (
                 <div className="topbar-mobile-section">
-                  <div className="topbar-mobile-label">热点板块直达</div>
+                  <div className="topbar-mobile-label">热点板块详情</div>
                   <div className="topbar-mobile-sectors">
                     {data.sectors.map((sec) => {
                       const tier = getSectorTier(sec.sector, data.conclusion);
@@ -402,13 +597,13 @@ export const App: React.FC = () => {
                           : tier === '观察'
                             ? 'var(--tag-amber-dot)'
                             : 'var(--tag-red-dot)';
-                      const isActive = sectorFilter === sec.sector && activeTab === 'picks';
+                      const isActive = route.kind === 'sector' && route.sector === sec.sector;
                       return (
                         <button
                           key={sec.sector}
                           type="button"
                           className={`topbar-mobile-sector-chip ${isActive ? 'active' : ''}`}
-                          onClick={() => handleFilterBySector(sec.sector)}
+                          onClick={() => handleOpenSector(sec.sector)}
                         >
                           <span
                             className="tag-dot"
@@ -437,99 +632,64 @@ export const App: React.FC = () => {
         </header>
 
         <main className="content-container">
-          {activeTab === 'overview' && (
-            <div className="metric-bar">
-              <span className="metric-item">
-                <span className="metric-label">样本</span>
-                <span className="metric-val mono">{data.stats.totalRecords}</span>
-              </span>
-
-              <span className="metric-divider" />
-
-              <span className="metric-item">
-                <span className="metric-label">候选</span>
-                <span className="metric-val mono">{data.stats.outputCount}</span>
-                <span className="metric-muted mono">(命中 {data.stats.matchedCount})</span>
-              </span>
-
-              <span className="metric-divider" />
-
-              <span className="metric-item">
-                <span className="tag-dot" style={{ background: 'var(--tag-green-dot)' }} />
-                <span className="metric-label">主攻</span>
-                <span className="metric-val mono" style={{ color: 'var(--tag-green-fg)' }}>
-                  {data.stats.focusMatchedCount}
-                </span>
-                <span className="metric-muted mono">
-                  {((data.stats.focusMatchedCount / Math.max(1, data.stats.outputCount)) * 100).toFixed(0)}%
-                </span>
-              </span>
-
-              <span className="metric-item">
-                <span className="tag-dot" style={{ background: 'var(--tag-amber-dot)' }} />
-                <span className="metric-label">观察</span>
-                <span className="metric-val mono" style={{ color: 'var(--tag-amber-fg)' }}>
-                  {data.stats.watchMatchedCount}
-                </span>
-              </span>
-
-              <span className="metric-item">
-                <span className="tag-dot" style={{ background: 'var(--tag-red-dot)' }} />
-                <span className="metric-label">规避</span>
-                <span className="metric-val mono" style={{ color: 'var(--tag-red-fg)' }}>
-                  {data.stats.avoidMatchedCount}
-                </span>
-              </span>
-
-              {data.picks[0] && (
-                <>
-                  <span className="metric-divider" />
-                  <a
-                    href={getXueqiuStockUrl(data.picks[0].code)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="metric-item"
-                    style={{ cursor: 'pointer' }}
-                    title={`点击在新窗口打开雪球：${data.picks[0].name} (${data.picks[0].code})`}
-                  >
-                    <TrendingUp size={12} style={{ color: 'var(--text-secondary)' }} />
-                    <span className="metric-label">榜首</span>
-                    <span className="metric-val mono">{data.picks[0].finalScore.toFixed(1)}</span>
-                    <span className="metric-val">{data.picks[0].name}</span>
-                    <span className="metric-muted mono">{data.picks[0].code}</span>
-                  </a>
-                </>
-              )}
-            </div>
+          {route.kind === 'overview' && (
+            <OverviewPage data={data} onNavigate={navigateAndCloseMobile} />
           )}
 
-          {/* Active Views */}
-          {(activeTab === 'overview' || activeTab === 'rotation') && (
+          {route.kind === 'rotation' && (
             <RotationSection
               data={data}
-              onFilterBySector={handleFilterBySector}
+              onOpenSector={handleOpenSector}
+              onOpenStock={handleOpenStockByCode}
+              onFilterUnmatched={handleFilterUnmatched}
             />
           )}
 
-          {(activeTab === 'overview' || activeTab === 'analysis') && (
-            <AnalysisSection data={data} onSelectPick={handleSelectPick} />
+          {route.kind === 'analysis' && (
+            <AnalysisSection
+              data={data}
+              onSelectPick={handleOpenStockFromAnalysis}
+              onOpenSector={handleOpenSector}
+            />
           )}
 
-          {(activeTab === 'overview' || activeTab === 'picks') && (
-            <div ref={picksRef}>
-              <PicksTableSection
-                data={data}
-                onSelectPick={handleSelectPick}
-                sectorFilter={sectorFilter}
-                onSectorFilterChange={setSectorFilter}
-                dateFilter={dateFilter}
-                onDateFilterChange={setDateFilter}
-              />
-            </div>
+          {route.kind === 'picks' && (
+            <PicksTableSection
+              data={data}
+              onSelectPick={handleOpenStockFromPicks}
+              onOpenSector={handleOpenSector}
+              view={route.view ?? 'all'}
+              onViewChange={(view) => updatePicksFilters({ view })}
+              sectorFilter={route.sector ?? ''}
+              onSectorFilterChange={(sector) => updatePicksFilters({ sector })}
+              dateFilter={route.date ?? ''}
+              onDateFilterChange={(date) => updatePicksFilters({ date })}
+            />
           )}
 
-          {/* References */}
-          <ReferencesSection references={data.references} />
+          {route.kind === 'references' && (
+            <ReferencesSection references={data.references} />
+          )}
+
+          {route.kind === 'sector' && (
+            <SectorDetailPage
+              data={data}
+              sectorName={route.sector}
+              dateFilter={route.date}
+              onNavigate={navigateAndCloseMobile}
+              onGoBack={() => goBack(parentFallback)}
+            />
+          )}
+
+          {route.kind === 'stock' && (
+            <StockDetailPage
+              data={data}
+              code={route.code}
+              from={route.from}
+              onNavigate={navigateAndCloseMobile}
+              onGoBack={() => goBack(parentFallback)}
+            />
+          )}
         </main>
       </div>
     </div>
