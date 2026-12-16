@@ -38,6 +38,7 @@ pnpm weekly-picks                 # 完整周度榜单流水线（weekly-picks-c
 - LLM 调用（`src/report-service.ts` 的 `callOpenAICompatibleLlm`）：
   1. `.env` 配置 `BASE_URL`/`API_KEY`/`LLM_MODEL` → 走 OpenAI 兼容接口（上游原行为，参考 `.env.example`）
   2. 未配置 → 回退沙箱内置 LLM（`coze-coding-dev-sdk`，仅限后端）
+- LLM 请求走流式（`stream: true` + SSE 增量拼正文），超时与重试规则：整体超时 `LLM_TIMEOUT_MS`（默认 600s）、空闲超时 `LLM_IDLE_TIMEOUT_MS`（默认 180s，相邻数据块超过即判定上游挂起）、最多 2 次尝试（HTTP 4xx 非 429 不重试）。构建日志会打印首包耗时与总耗时，便于定位慢请求。
 - 数据刷新：重新运行 `pnpm weekly-picks -- --days 5 --report-days 10`（约 1–3 分钟），preview 模式下接口实时读盘，无需重启。
 - **生产部署数据**：`output/weekly-picks.json` 与 `output/weekly-picks.csv` 已纳入 git 追踪（.gitignore 白名单），随部署包上传；其余产物（momentum.json/report.json/db）不进包。更新数据后需重新提交这两个文件并重新部署。
 
