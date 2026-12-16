@@ -2,6 +2,7 @@ import React from 'react';
 import {
   Activity,
   BarChart3,
+  ChevronDown,
   Clock,
   Compass,
   Database,
@@ -39,8 +40,18 @@ export const App: React.FC = () => {
   const [activeTab, setActiveTab] = React.useState<NavTab>('overview');
   const [sectorFilter, setSectorFilter] = React.useState<string>('');
   const [dateFilter, setDateFilter] = React.useState<string>('');
+  const [mobileHeaderOpen, setMobileHeaderOpen] = React.useState(false);
 
   const picksRef = React.useRef<HTMLDivElement | null>(null);
+
+  React.useEffect(() => {
+    if (!mobileHeaderOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileHeaderOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileHeaderOpen]);
 
   const fetchData = React.useCallback(async (isManual = false) => {
     try {
@@ -76,6 +87,7 @@ export const App: React.FC = () => {
   const handleFilterBySector = (sector: string, date?: string) => {
     setSectorFilter(sector);
     setDateFilter(date ?? '');
+    setMobileHeaderOpen(false);
     if (activeTab === 'rotation' || activeTab === 'analysis') {
       setActiveTab('picks');
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -231,55 +243,197 @@ export const App: React.FC = () => {
 
       {/* Main Area */}
       <div className="main-area">
-        <header className="topbar">
-          <div className="topbar-left">
-            <div className="breadcrumb">
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--text-primary)', fontWeight: 600, fontSize: 13 }}>
-                {activePage.icon}
-                {activePage.title}
-              </span>
-            </div>
-            {(activeTab === 'overview' || activeTab === 'rotation') && (
-              <span className="tag tag-green" style={{ fontSize: 11 }}>
-                <Flame size={10} />
-                主攻: {data.conclusion.focus_sectors.join(' / ')}
-              </span>
-            )}
-            {activeTab === 'analysis' && (
-              <span className="tag tag-red" style={{ fontSize: 11 }}>
-                <Activity size={10} />
-                {data.globalMarket.regime} · {data.globalMarket.a_share_cycle}
-              </span>
-            )}
-            {activeTab === 'picks' && (
-              <span className="tag tag-gray mono" style={{ fontSize: 11 }}>
-                主攻 {data.stats.focusMatchedCount} / 观察 {data.stats.watchMatchedCount} / 规避 {data.stats.avoidMatchedCount}
-              </span>
-            )}
-          </div>
+        {mobileHeaderOpen && (
+          <div
+            className="topbar-mobile-backdrop"
+            aria-hidden="true"
+            onClick={() => setMobileHeaderOpen(false)}
+          />
+        )}
 
-          <div className="topbar-actions">
-            <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-              {data.params.direction.toUpperCase()} · {Math.round(data.params.momentumWeight * 100)}/{Math.round(data.params.newsWeight * 100)}/{Math.round(data.params.activityWeight * 100)}
-            </span>
-            <span style={{ fontSize: 11, color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-              <Clock size={11} />
-              {formatDateTime(data.generatedAt)}
-            </span>
+        <header className={`topbar ${mobileHeaderOpen ? 'is-expanded' : ''}`}>
+          <div className="topbar-row">
+            {/* Mobile clickable header trigger (sticky pinned, tap to expand) */}
             <button
               type="button"
-              className="btn"
-              onClick={() => fetchData(true)}
-              disabled={refreshing}
+              className="topbar-mobile-trigger"
+              aria-expanded={mobileHeaderOpen}
+              aria-label={mobileHeaderOpen ? '收起顶部导航与概览' : '展开顶部导航与概览'}
+              onClick={() => setMobileHeaderOpen((prev) => !prev)}
             >
-              <RefreshCw size={12} />
-              {refreshing ? '刷新中' : '刷新'}
+              <span className="topbar-mobile-title">
+                {activePage.icon}
+                <span>{activePage.title}</span>
+              </span>
+              <ChevronDown
+                size={14}
+                className={`topbar-chevron ${mobileHeaderOpen ? 'open' : ''}`}
+              />
             </button>
-            <a href={csvDownloadUrl()} className="btn" download>
-              <Download size={12} />
-              CSV
-            </a>
+
+            {/* Desktop left area */}
+            <div className="topbar-left topbar-desktop-only">
+              <div className="breadcrumb">
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--text-primary)', fontWeight: 600, fontSize: 13 }}>
+                  {activePage.icon}
+                  {activePage.title}
+                </span>
+              </div>
+              {(activeTab === 'overview' || activeTab === 'rotation') && (
+                <span className="tag tag-green" style={{ fontSize: 11 }}>
+                  <Flame size={10} />
+                  主攻: {data.conclusion.focus_sectors.join(' / ')}
+                </span>
+              )}
+              {activeTab === 'analysis' && (
+                <span className="tag tag-red" style={{ fontSize: 11 }}>
+                  <Activity size={10} />
+                  {data.globalMarket.regime} · {data.globalMarket.a_share_cycle}
+                </span>
+              )}
+              {activeTab === 'picks' && (
+                <span className="tag tag-gray mono" style={{ fontSize: 11 }}>
+                  主攻 {data.stats.focusMatchedCount} / 观察 {data.stats.watchMatchedCount} / 规避 {data.stats.avoidMatchedCount}
+                </span>
+              )}
+            </div>
+
+            {/* Desktop actions */}
+            <div className="topbar-actions topbar-desktop-only">
+              <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                {data.params.direction.toUpperCase()} · {Math.round(data.params.momentumWeight * 100)}/{Math.round(data.params.newsWeight * 100)}/{Math.round(data.params.activityWeight * 100)}
+              </span>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <Clock size={11} />
+                {formatDateTime(data.generatedAt)}
+              </span>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => fetchData(true)}
+                disabled={refreshing}
+              >
+                <RefreshCw size={12} className={refreshing ? 'spin' : undefined} />
+                {refreshing ? '刷新中' : '刷新'}
+              </button>
+              <a href={csvDownloadUrl()} className="btn" download>
+                <Download size={12} />
+                CSV
+              </a>
+            </div>
+
+            {/* Mobile compact quick actions */}
+            <div className="topbar-mobile-quick">
+              <button
+                type="button"
+                className="btn btn-compact"
+                onClick={() => fetchData(true)}
+                disabled={refreshing}
+                aria-label="刷新数据"
+              >
+                <RefreshCw size={12} className={refreshing ? 'spin' : undefined} />
+                <span>{refreshing ? '刷新中' : '刷新'}</span>
+              </button>
+              <a href={csvDownloadUrl()} className="btn btn-compact" download aria-label="下载 CSV">
+                <Download size={12} />
+                <span>CSV</span>
+              </a>
+            </div>
           </div>
+
+          {/* Mobile expandable panel */}
+          {mobileHeaderOpen && (
+            <div className="topbar-mobile-panel">
+              <div className="topbar-mobile-section">
+                <div className="topbar-mobile-label">工作区视图</div>
+                <div className="topbar-mobile-nav-grid">
+                  {NAV_ITEMS.map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      className={`topbar-mobile-nav-btn ${activeTab === item.key ? 'active' : ''}`}
+                      onClick={() => {
+                        setActiveTab(item.key);
+                        setMobileHeaderOpen(false);
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                    >
+                      <span className="nav-item-left">
+                        {item.icon}
+                        <span>{item.label}</span>
+                      </span>
+                      {item.key === 'picks' && (
+                        <span className="nav-item-count">{data.stats.outputCount}</span>
+                      )}
+                      {item.key === 'rotation' && (
+                        <span className="nav-item-count">{data.sectors.length}</span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="topbar-mobile-section">
+                <div className="topbar-mobile-label">当前状态</div>
+                <div className="topbar-mobile-tags">
+                  <span className="tag tag-green topbar-mobile-wrap-tag">
+                    <Flame size={10} style={{ flexShrink: 0 }} />
+                    <span>主攻: {data.conclusion.focus_sectors.join(' / ')}</span>
+                  </span>
+                  <span className="tag tag-red">
+                    <Activity size={10} style={{ flexShrink: 0 }} />
+                    <span>{data.globalMarket.regime} · {data.globalMarket.a_share_cycle}</span>
+                  </span>
+                  <span className="tag tag-gray mono">
+                    主攻 {data.stats.focusMatchedCount} / 观察 {data.stats.watchMatchedCount} / 规避 {data.stats.avoidMatchedCount}
+                  </span>
+                </div>
+              </div>
+
+              {data.sectors.length > 0 && (
+                <div className="topbar-mobile-section">
+                  <div className="topbar-mobile-label">热点板块直达</div>
+                  <div className="topbar-mobile-sectors">
+                    {data.sectors.map((sec) => {
+                      const tier = getSectorTier(sec.sector, data.conclusion);
+                      const dotColor =
+                        tier === '主攻'
+                          ? 'var(--tag-green-dot)'
+                          : tier === '观察'
+                            ? 'var(--tag-amber-dot)'
+                            : 'var(--tag-red-dot)';
+                      const isActive = sectorFilter === sec.sector && activeTab === 'picks';
+                      return (
+                        <button
+                          key={sec.sector}
+                          type="button"
+                          className={`topbar-mobile-sector-chip ${isActive ? 'active' : ''}`}
+                          onClick={() => handleFilterBySector(sec.sector)}
+                        >
+                          <span
+                            className="tag-dot"
+                            style={{ background: dotColor }}
+                          />
+                          <span>{sec.sector}</span>
+                          <span className="nav-item-count">{sec.total_score}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="topbar-mobile-meta">
+                <span className="mono">
+                  {data.params.direction.toUpperCase()} · {Math.round(data.params.momentumWeight * 100)}/{Math.round(data.params.newsWeight * 100)}/{Math.round(data.params.activityWeight * 100)}
+                </span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <Clock size={11} />
+                  {formatDateTime(data.generatedAt)}
+                </span>
+              </div>
+            </div>
+          )}
         </header>
 
         <main className="content-container">

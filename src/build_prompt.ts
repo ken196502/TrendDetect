@@ -9,6 +9,11 @@ import {
   summarizeLhbBySector,
   type CleanedLhbRecord,
 } from "./eastmoney-lhb.ts";
+import {
+  fetchAshareStyleTrends,
+  fetchBtcTrend,
+  fetchGlobalMacroTrends,
+} from "./market-trends.ts";
 import { readAllLimitUpRows } from "./sqlite.ts";
 import type { LimitUpRow } from "./types.ts";
 
@@ -68,101 +73,8 @@ function cleanText(text: string): string {
 }
 
 
-// ================= 1. 隔夜核心资产快照 (东方财富 push2 行情) =================
-/** 东财行情 secid → 展示名、是否按百分比显示（美债收益率）、是否附带成交额（亿）。 */
-interface QuoteConfig {
-  secid: string;
-  name: string;
-  percent?: boolean;
-  turnover?: boolean;
-  /** 风格/角色提示，便于 LLM 识别资金抱团方向 */
-  role?: string;
-}
-
-const MARKET_QUOTES: QuoteConfig[] = [
-  { secid: "100.NDX", name: "纳斯达克100" },
-  { secid: "100.DJIA", name: "道琼斯" },
-  { secid: "100.SPX", name: "标普500" },
-  { secid: "171.US10Y", name: "美国10年期国债收益率", percent: true },
-  { secid: "101.GC00Y", name: "COMEX黄金" },
-  { secid: "102.CL00Y", name: "NYMEX原油" },
-  { secid: "133.USDCNH", name: "美元兑离岸人民币" },
-  { secid: "100.UDI", name: "美元指数" },
-];
-
-/** A股核心指数与风格指数快照（识别大盘防御/红利抱团 vs 科技成长 vs 小微盘情绪抱团）。 */
-const ASHARE_STYLE_QUOTES: QuoteConfig[] = [
-  { secid: "1.000001", name: "上证指数", turnover: true },
-  { secid: "0.399001", name: "深证成指", turnover: true },
-  { secid: "1.000300", name: "沪深300", role: "大盘权重" },
-  { secid: "0.399006", name: "创业板指", role: "成长权重" },
-  { secid: "1.000688", name: "科创50", role: "硬科技" },
-  { secid: "1.000922", name: "中证红利", role: "红利/防御抱团" },
-  { secid: "2.932000", name: "中证2000", role: "小盘题材" },
-  { secid: "0.899050", name: "北证50", role: "高弹性投机" },
-  { secid: "90.BK1158", name: "微盘股", role: "微盘抱团" },
-];
-
-async function fetchEastmoneyQuotes(quotes: QuoteConfig[]): Promise<SourceItem[]> {
-  const secids = quotes.map((q) => q.secid).join(",");
-  const url = `https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&invt=2&fields=f12,f13,f14,f2,f3,f4,f6&secids=${secids}`;
-  const res = await fetch(url, { headers: { ...UA_HEADER, Referer: "https://quote.eastmoney.com/" } });
-  const data = (await res.json()) as any;
-  const diff: any[] = data?.data?.diff ?? [];
-
-  const items: SourceItem[] = [];
-  for (const quote of quotes) {
-    const hit = diff.find((d) => `${d.f13}.${d.f12}` === quote.secid);
-    if (!hit || typeof hit.f2 !== "number") continue;
-    const last = hit.f2 as number;
-    const pct = typeof hit.f3 === "number" ? (hit.f3 as number) : 0;
-    const turnoverYi = typeof hit.f6 === "number" && hit.f6 > 0 ? hit.f6 / 1e8 : null;
-    const pctText = `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`;
-    const extras: string[] = [pctText];
-    if (quote.turnover && turnoverYi !== null) {
-      extras.push(`成交${Math.round(turnoverYi)}亿`);
-    }
-    const label = quote.role ? `${quote.name}(${quote.role})` : quote.name;
-    const content = quote.percent
-      ? `${label}: ${last.toFixed(3)}%(${extras.join(", ")})`
-      : `${label}: ${last.toFixed(2)}(${extras.join(", ")})`;
-    items.push({
-      title: `东方财富行情: ${quote.name}`,
-      url: `https://quote.eastmoney.com/unify/r/${quote.secid}`,
-      content,
-      raw: `f2=${last} f3=${pct}${turnoverYi !== null ? ` f6=${Math.round(turnoverYi)}亿` : ""}`,
-    });
-  }
-  return items;
-}
-
-async function fetchMarketSnapshot(): Promise<SourceItem[]> {
-  return fetchEastmoneyQuotes(MARKET_QUOTES);
-}
-
-async function fetchAshareStyleSnapshot(): Promise<SourceItem[]> {
-  return fetchEastmoneyQuotes(ASHARE_STYLE_QUOTES);
-}
-
-/** BTC 现货报价（gate.io 公开行情）。 */
-async function fetchBtcQuote(): Promise<SourceItem[]> {
-  const res = await fetch("https://api.gateio.ws/api/v4/spot/tickers?currency_pair=BTC_USDT", {
-    headers: UA_HEADER,
-  });
-  const list = (await res.json()) as any[];
-  const hit = list?.[0];
-  if (!hit) return [];
-  const last = Number(hit.last);
-  const pct = Number(hit.change_percentage);
-  return [
-    {
-      title: "Gate.io 行情: 比特币 BTC/USDT",
-      url: "https://www.gate.com/trade/BTC_USDT",
-      content: `比特币BTC: ${last.toFixed(0)}(${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%)`,
-      raw: `last=${hit.last} change_percentage=${hit.change_percentage}`,
-    },
-  ];
-}
+// ================= 1. 全球宏观与 A 股风格多周期趋势 =================
+// 抓取与多周期统计（1日/5日/20日/60日 + MA20/MA60均线结构 + 60日分位）见 ./market-trends.ts
 
 // ================= 2. 压缩涨停与抱团特征数据 =================
 interface BoardPattern {
@@ -643,10 +555,10 @@ export async function buildPrompt(
   const { summaryDays = 30, detailDays = 5, dbPath = DB_PATH, now = new Date() } = opts;
   const nowStr = now.toISOString().replace("T", " ").slice(0, 16);
 
-  const [snapshot, btcQuote, ashareStyle, macroNews, policyNews, btcNews, techNews, lhbRecords] = await Promise.all([
-    safeSection("隔夜行情快照", fetchMarketSnapshot()),
-    safeSection("BTC行情", fetchBtcQuote()),
-    safeSection("A股风格指数快照", fetchAshareStyleSnapshot()),
+  const [globalTrends, btcTrend, ashareStyle, macroNews, policyNews, btcNews, techNews, lhbRecords] = await Promise.all([
+    safeSection("全球核心资产多周期走势", fetchGlobalMacroTrends()),
+    safeSection("BTC多周期走势", fetchBtcTrend()),
+    safeSection("A股风格指数多周期走势", fetchAshareStyleTrends()),
     safeSection("全球宏观快讯", fetchEastmoneyNews(102, "东方财富", MACRO_KEYWORDS, 20)),
     safeSection("A股政策快讯", fetchEastmoneyNews(101, "东方财富", null, 20)),
     safeSection("BTC快讯", fetchRssNews("https://www.panewslab.com/rss.xml", "PANews", BTC_KEYWORDS, 10)),
@@ -671,8 +583,8 @@ export async function buildPrompt(
 
   const citations: Citation[] = [];
   const sections: { heading: string; items: SourceItem[] }[] = [
-    { heading: "一、隔夜核心资产行情快照", items: [...snapshot, ...btcQuote] },
-    { heading: "二、A股核心与风格指数快照（量能 / 红利 / 科技 / 小微盘）", items: ashareStyle },
+    { heading: "一、全球核心资产多周期走势（当日 / 5日 / 20日 / 60日与均线结构）", items: [...globalTrends, ...btcTrend] },
+    { heading: "二、A股核心与风格指数多周期走势（量能 / 红利 / 科技 / 小微盘）", items: ashareStyle },
     { heading: "三、全球宏观与避险（美债 / 黄金 / 纳指）", items: macroNews },
     { heading: "四、加密流动性与硬核科技催化（BTC / 科技）", items: [...btcNews, ...techNews] },
     { heading: "五、A股政策与国内核心电报", items: policyNews },
@@ -699,15 +611,20 @@ export async function buildPrompt(
     .join("\n\n");
 
   const prompt = `你是一名顶级的跨资产宏观与A股短线情绪周期分析师。当前时间：${nowStr}。
-请结合以下【隔夜核心资产快照】、【A股核心与风格指数快照】、【全球宏观/避险/风险偏好快讯】、【加密流动性与科技催化】、【A股政策催化】、【东方财富龙虎榜解读清洗与主力控盘度】以及【A股连板情绪周期与抱团特征数据】，输出**严格合法的 JSON**（不要输出任何 JSON 之外的解释文字或 Markdown 标题）。
+请结合以下【全球核心资产多周期走势】、【A股核心与风格指数多周期走势】、【全球宏观/避险/风险偏好快讯】、【加密流动性与科技催化】、【A股政策催化】、【东方财富龙虎榜解读清洗与主力控盘度】以及【A股连板情绪周期与抱团特征数据】，输出**严格合法的 JSON**（不要输出任何 JSON 之外的解释文字或 Markdown 标题）。
+
+【全球宏观牛熊研判要求（严禁仅凭单日波动定性）】
+- 必须综合各核心资产的 **5日（周度）、20日（月度）、60日（季度）涨跌幅、MA20/MA60 均线结构及 60 日区间分位/回撤** 来定性全球牛熊格局（regime）与风险偏好（risk_appetite）。
+- **禁止被单日/隔夜涨跌带偏**：中期多头趋势（20日/60日上行且站稳MA60）中的单日回踩，应定性为偏牛格局下的短期回调而非熊市；反之，空头趋势（破MA20/MA60且20日/60日下行）中的单日反弹，应定性为偏熊格局下的超跌反弹，不得误判为牛市反转。
+- 重点交叉验证跨资产中期信号：美股三大指数与 BTC 的中期趋势共振度、美债10Y收益率与美元指数的 20/60 日方向（流动性收紧 vs 宽松）、黄金/原油的避险与通胀趋势，以及离岸人民币中期方向对 A 股外资偏好的影响。
 
 【A股运行模式识别要求（主线扩散 vs 无主线抱团）】
-- 结合近30日全涨停家数、连板家数、高度板、主线集中度（≥40%主线清晰 / 25%-39%轮动偏散 / <25%无主线）、断板反包占比、高标板块助攻数，以及【A股风格指数快照】（沪深300/中证红利 vs 科创50/中证2000/北证50/微盘股）与【高辨识度/老龙反抽抱团池】，明确区分当前是**主线扩散模式**还是**无主线/弱主线抱团模式**（情绪/辨识度抱团、防御/红利风格抱团或电风扇轮动）。
+- 结合近30日全涨停家数、连板家数、高度板、主线集中度（≥40%主线清晰 / 25%-39%轮动偏散 / <25%无主线）、断板反包占比、高标板块助攻数，以及【A股风格指数多周期走势】（沪深300/中证红利 vs 科创50/中证2000/北证50/微盘股的当日与近5/20/60日强弱分化）与【高辨识度/老龙反抽抱团池】，明确区分当前是**主线扩散模式**还是**无主线/弱主线抱团模式**（情绪/辨识度抱团、防御/红利风格抱团或电风扇轮动）。
 - 若处于无主线抱团模式，不要强行凑主线或盲目推荐后排低位补涨，重点聚焦核心高辨识度抱团标的的去弱留强/分歧反包、风格防御方向及抱团瓦解风控信号。
 
 【1–5 分整数锚点打分标准（禁止小数，禁止 1–10 分）】
-从最近 5 个交易日连板梯队主线/支线、高辨识度抱团池（连板数据）及隔夜科技、政策催化中，筛选 **3–6 个** 最具代表性的核心板块（无主线时可纳入红利防御/高辨识度抱团方向），对以下 **8 个维度**分别打 **1–5 整数分**并给出 1–2 句具体理由（无需计算总分/均分，由下游程序统一计算）：
-- **macro_support（宏观支撑度）**：1=明显宏观逆风压制，2=偏弱/外围拖累，3=中性/无明显映射，4=外围流动性或核心资产顺风催化，5=全球宏观与海外龙头强共振。
+从最近 5 个交易日连板梯队主线/支线、高辨识度抱团池（连板数据）及近期科技、政策催化中，筛选 **3–6 个** 最具代表性的核心板块（无主线时可纳入红利防御/高辨识度抱团方向），对以下 **8 个维度**分别打 **1–5 整数分**并给出 1–2 句具体理由（无需计算总分/均分，由下游程序统一计算）：
+- **macro_support（宏观支撑度）**：综合全球核心资产多周期趋势（5/20/60日及均线结构）与近期催化评判，1=明显宏观逆风压制，2=偏弱/外围拖累，3=中性/无明显映射，4=外围流动性或核心资产顺风催化，5=全球宏观与海外龙头强共振。
 - **policy_support（政策支持度）**：1=监管压制/政策利空，2=缺乏政策催化，3=中性/常规表态，4=明确部委或产业政策扶持，5=顶层重磅政策或突发强催化。
 - **theme_freshness（题材新鲜度）**：对照近30日主线演变（连板数据），1=高度审美疲劳/退潮老题材，2=反复炒作/预期透支，3=老题材新分支或老龙反抽回流，4=近期新发酵方向，5=全新硬核逻辑首次引爆。
 - **industry_outlook（产业朝阳度）**：1=夕阳/纯概念蹭热点，2=周期偏弱/缺乏景气支撑，3=平稳/存量博弈行业，4=明确景气上行或技术迭代期，5=高景气新质生产力/爆发式成长赛道。
@@ -721,17 +638,17 @@ export async function buildPrompt(
   "global_market": {
     "regime": "牛市主升 | 震荡偏牛 | 震荡分化 | 震荡偏熊 | 熊市避险（五选一）",
     "risk_appetite": "Risk-On | 中性分化 | Risk-Off（三选一）",
-    "summary": "2-3句全球市场牛熊核心判断与依据",
+    "summary": "2-3句全球市场牛熊核心判断与依据（需结合5/20/60日中期趋势与均线结构，避免只看单日涨跌）",
     "assets": [
       {
         "asset": "美股三大指数 / 美债收益率与美元 / 黄金与原油 / BTC / 离岸人民币",
-        "performance": "隔夜涨跌与点位概括（无数据则写暂无数据）",
+        "performance": "最新点位、当日涨跌与近5/20/60日趋势及均线位置概括（无数据则写暂无数据）",
         "signal": "偏多 | 中性 | 偏空（三选一）",
-        "driver": "1句核心驱动解读"
+        "driver": "1句核心驱动与趋势解读"
       }
     ],
     "a_share_cycle": "冰点 | 启动 | 发酵 | 高潮 | 退潮 | 混沌（六选一）",
-    "a_share_impact": "结合A股风格指数快照与近30日全涨停/连板高度/主线集中度/断板反包特征（连板数据），说明外部环境传导及当前运行模式（主线扩散 vs 无主线抱团）"
+    "a_share_impact": "结合A股风格指数多周期走势（当日及近5/20/60日分化）与近30日全涨停/连板高度/主线集中度/断板反包特征（连板数据），说明外部环境传导及当前运行模式（主线扩散 vs 无主线抱团）"
   },
   "sectors": [
     {
