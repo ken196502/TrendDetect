@@ -2,8 +2,8 @@ name: EdgeOne 每日重建
 
 on:
   schedule:
-    # UTC 10:00 = 北京时间 18:00，周一至周五（收盘后涨停数据已稳定）
-    - cron: "0 10 * * 1-5"
+    # UTC 09:00 = 北京时间 17:00，周一至周五（收盘后涨停数据已稳定）
+    - cron: "0 9 * * 1-5"
   workflow_dispatch:
 
 jobs:
