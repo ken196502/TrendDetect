@@ -70,8 +70,19 @@ export async function callOpenAICompatibleLlm(
 const DEFAULT_LLM_TIMEOUT_MS = 600_000;
 /** 流式响应两次数据之间允许的最长间隔（毫秒），可用 LLM_IDLE_TIMEOUT_MS 覆盖。 */
 const DEFAULT_LLM_IDLE_TIMEOUT_MS = 180_000;
+/** 默认关闭思考（避免推理模型思考过长撑爆上下文或超时），可用 LLM_REASONING_EFFORT 覆盖（none/minimal/low/medium/high/off）。 */
+const DEFAULT_LLM_REASONING_EFFORT = "none";
 /** LLM 调用最大尝试次数（含首次）。 */
 const LLM_MAX_ATTEMPTS = 2;
+
+const VALID_REASONING_EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "off"]);
+
+function readReasoningEffortEnv(): string {
+  const raw = (process.env.LLM_REASONING_EFFORT ?? DEFAULT_LLM_REASONING_EFFORT).trim().toLowerCase();
+  if (VALID_REASONING_EFFORTS.has(raw)) return raw;
+  console.warn(`[report] 忽略无效的 LLM_REASONING_EFFORT=${raw}，回退为 ${DEFAULT_LLM_REASONING_EFFORT}`);
+  return DEFAULT_LLM_REASONING_EFFORT;
+}
 
 function readPositiveIntEnv(name: string, fallback: number): number {
   const raw = Number(process.env[name] ?? "");
@@ -96,6 +107,26 @@ function formatSeconds(ms: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
+/** 判断是否是网关不支持 reasoning_effort 参数导致的 4xx 错误，用于自动剥离参数重试。 */
+function isUnsupportedReasoningParamError(err: unknown, currentEffort: string): boolean {
+  if (!(err instanceof Error) || currentEffort === "off") return false;
+  if (!/LLM HTTP 400|LLM HTTP 422/.test(err.message)) return false;
+  return /reasoning_effort|unknown|unrecognized|unsupported|additional properties|extra inputs/i.test(err.message);
+}
+
+/** 判断是否是网关不支持 response_format 参数导致的 4xx 错误。 */
+function isUnsupportedResponseFormatError(err: unknown, useJsonFormat: boolean): boolean {
+  if (!(err instanceof Error) || !useJsonFormat) return false;
+  if (!/LLM HTTP 400|LLM HTTP 422/.test(err.message)) return false;
+  return /response_format|json_object/i.test(err.message);
+}
+
+/** 判断是否因思考过长/超时失败，重试时降级为关闭思考（reasoning_effort=none）。 */
+function shouldDisableThinkingOnRetry(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  return /思考过程|finish_reason=length|未收到新数据|整体超时/.test(err.message);
+}
+
 /** HTTP 4xx（429 除外）属于配置/参数问题，重试无意义。 */
 function isRetryableLlmError(err: unknown): boolean {
   if (!(err instanceof Error)) return false;
@@ -113,6 +144,8 @@ async function callLlmViaOpenAICompatible(
 ): Promise<string> {
   const timeoutMs = readPositiveIntEnv("LLM_TIMEOUT_MS", DEFAULT_LLM_TIMEOUT_MS);
   const idleMs = readPositiveIntEnv("LLM_IDLE_TIMEOUT_MS", DEFAULT_LLM_IDLE_TIMEOUT_MS);
+  let reasoningEffort = readReasoningEffortEnv();
+  let useJsonFormat = true;
   const tag = stageLabel ? `[report:${stageLabel}]` : "[report]";
   const host = (() => {
     try {
@@ -125,14 +158,17 @@ async function callLlmViaOpenAICompatible(
   let lastErr: unknown;
   for (let attempt = 1; attempt <= LLM_MAX_ATTEMPTS; attempt += 1) {
     const startedAt = Date.now();
+    const effortNote = reasoningEffort === "off" ? "不传思考限制" : `思考=${reasoningEffort}`;
     console.log(
-      `${tag} 调用 LLM：${model} @ ${host}（第 ${attempt}/${LLM_MAX_ATTEMPTS} 次，整体超时 ${timeoutMs / 1000}s，空闲超时 ${idleMs / 1000}s）`,
+      `${tag} 调用 LLM：${model} @ ${host}（第 ${attempt}/${LLM_MAX_ATTEMPTS} 次，${effortNote}，整体超时 ${timeoutMs / 1000}s，空闲超时 ${idleMs / 1000}s）`,
     );
     try {
       const content = await requestChatCompletionStream(baseUrl, apiKey, model, prompt, {
         timeoutMs,
         idleMs,
         tag,
+        reasoningEffort,
+        useJsonFormat,
       });
       console.log(
         `${tag} LLM 响应完成：${content.length} 字符，耗时 ${formatSeconds(Date.now() - startedAt)}`,
@@ -144,8 +180,31 @@ async function callLlmViaOpenAICompatible(
       console.error(
         `${tag} LLM 调用失败（第 ${attempt}/${LLM_MAX_ATTEMPTS} 次，耗时 ${formatSeconds(Date.now() - startedAt)}）: ${message}`,
       );
-      if (attempt >= LLM_MAX_ATTEMPTS || !isRetryableLlmError(err)) break;
-      console.log(`${tag} 准备重试…`);
+      if (attempt >= LLM_MAX_ATTEMPTS) break;
+
+      if (isUnsupportedResponseFormatError(err, useJsonFormat)) {
+        useJsonFormat = false;
+        console.log(`${tag} 上游不支持 response_format=json_object，移除后重试…`);
+        continue;
+      }
+      if (isUnsupportedReasoningParamError(err, reasoningEffort)) {
+        if (reasoningEffort === "none" && /'none'|minimal|low/i.test(message) && !/unknown|unrecognized|additional properties|extra inputs/i.test(message)) {
+          reasoningEffort = "low";
+          console.log(`${tag} 上游不支持 reasoning_effort=none，降级为 reasoning_effort=low 后重试…`);
+        } else {
+          reasoningEffort = "off";
+          console.log(`${tag} 上游不识别 reasoning_effort 参数，移除后重试…`);
+        }
+        continue;
+      }
+      if (!isRetryableLlmError(err)) break;
+
+      if (shouldDisableThinkingOnRetry(err) && reasoningEffort !== "off" && reasoningEffort !== "none") {
+        reasoningEffort = "none";
+        console.log(`${tag} 降级为关闭思考（reasoning_effort=none）后重试…`);
+      } else {
+        console.log(`${tag} 准备重试…`);
+      }
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error(`LLM 调用失败: ${String(lastErr)}`);
@@ -155,6 +214,8 @@ interface StreamTimeouts {
   timeoutMs: number;
   idleMs: number;
   tag: string;
+  reasoningEffort: string;
+  useJsonFormat: boolean;
 }
 
 /**
@@ -168,7 +229,7 @@ async function requestChatCompletionStream(
   apiKey: string,
   model: string,
   prompt: string,
-  { timeoutMs, idleMs, tag }: StreamTimeouts,
+  { timeoutMs, idleMs, tag, reasoningEffort, useJsonFormat }: StreamTimeouts,
 ): Promise<string> {
   const controller = new AbortController();
   let abortReason = "";
@@ -193,7 +254,10 @@ async function requestChatCompletionStream(
   try {
     const extraBody = readOptionalExtraBody();
     const maxTokens = readPositiveIntEnv("LLM_MAX_TOKENS", 0);
+    const hasCustomThinking = "reasoning_effort" in extraBody || "thinking" in extraBody || "enable_thinking" in extraBody;
     const requestBody: Record<string, unknown> = {
+      ...(reasoningEffort !== "off" && !hasCustomThinking ? { reasoning_effort: reasoningEffort } : {}),
+      ...(useJsonFormat && !("response_format" in extraBody) ? { response_format: { type: "json_object" } } : {}),
       ...extraBody,
       model,
       messages: [{ role: "user", content: prompt }],
@@ -397,9 +461,26 @@ export async function runEvaluationReport(opts: RunReportOptions = {}): Promise<
     `[report] 阶段 1/2（宏观研判）prompt ${macroPrompt.length.toLocaleString()} 字符，共享引用 ${citations.length} 条${refsPath ? ` → ${refsPath}` : ""}`,
   );
 
+  const callAndParseStage = async <T>(
+    stageLabel: string,
+    prompt: string,
+    parser: (raw: string) => T,
+  ): Promise<T> => {
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      const raw = await callOpenAICompatibleLlm(prompt, opts.model, stageLabel);
+      try {
+        return parser(raw);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (attempt >= 2) throw err;
+        log(`[report:${stageLabel}] 输出解析/校验失败（${msg}），自动重试本阶段…`);
+      }
+    }
+    throw new Error(`[report:${stageLabel}] 未知解析错误`);
+  };
+
   // 阶段 1：全球宏观与 A 股情绪周期研判
-  const macroRaw = await callOpenAICompatibleLlm(macroPrompt, opts.model, "宏观");
-  const globalMarket = parseGlobalMarketJson(macroRaw);
+  const globalMarket = await callAndParseStage("宏观", macroPrompt, parseGlobalMarketJson);
   log(
     `[report] 阶段 1/2 完成：${globalMarket.regime} / ${globalMarket.risk_appetite} / A股周期 ${globalMarket.a_share_cycle}`,
   );
@@ -407,8 +488,11 @@ export async function runEvaluationReport(opts: RunReportOptions = {}): Promise<
   // 阶段 2：板块 8 维评分 + 次日/下周分析（注入阶段 1 宏观结论保持口径一致）
   const sectorsPrompt = buildSectorsPrompt(globalMarket);
   log(`[report] 阶段 2/2（板块+下周分析）prompt ${sectorsPrompt.length.toLocaleString()} 字符`);
-  const sectorsRaw = await callOpenAICompatibleLlm(sectorsPrompt, opts.model, "板块+下周");
-  const { sectors, conclusion } = parseSectorsAndConclusionJson(sectorsRaw);
+  const { sectors, conclusion } = await callAndParseStage(
+    "板块+下周",
+    sectorsPrompt,
+    parseSectorsAndConclusionJson,
+  );
   const report = assembleEvaluationReport(globalMarket, sectors, conclusion, citations);
   log(
     `[report] 阶段 2/2 完成：板块 ${report.sectors.length} 个（主攻 ${report.conclusion.focus_sectors.join(" / ") || "无"}），引用重排 ${report.references.length} 条`,
