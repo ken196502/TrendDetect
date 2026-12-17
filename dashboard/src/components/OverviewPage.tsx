@@ -15,6 +15,7 @@ import {
 import type { WeeklyPick, WeeklyPicksData } from '../types';
 import type { AppRoute } from '../utils/router';
 import {
+  buildStockCodeMap,
   formatNetAmtWan,
   getControlLevelTagClass,
   getPositionStageTagClass,
@@ -34,6 +35,7 @@ interface OverviewPageProps {
 
 export const OverviewPage: React.FC<OverviewPageProps> = ({ data, onNavigate }) => {
   const { stats, globalMarket, conclusion, sectors, picks, references } = data;
+  const stockCodes = React.useMemo(() => buildStockCodeMap(data), [data]);
 
   const sectorStatsMap = React.useMemo(() => {
     const map = new Map<string, { count: number; maxBoard: number; avgFinal: number; topPicks: WeeklyPick[] }>();
@@ -278,7 +280,12 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ data, onNavigate }) 
                     overflow: 'hidden',
                   }}
                 >
-                  {sec.leaders_or_catalyst.replace(/\[\d+\]/g, '')}
+                  <CitationText
+                    text={sec.leaders_or_catalyst}
+                    references={references}
+                    stockCodes={stockCodes}
+                    stripCitations
+                  />
                 </div>
 
                 {stat && stat.topPicks.length > 0 && (

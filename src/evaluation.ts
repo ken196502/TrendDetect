@@ -53,6 +53,8 @@ export interface SectorScores {
 export interface SectorEvaluation {
   rank: number;
   sector: string;
+  /** LLM 生成的精准匹配核心词（用于下游按涨停原因归类个股；旧 report.json 可能缺失） */
+  keywords?: string[];
   leaders_or_catalyst: string;
   scores: SectorScores;
   risk: string;
@@ -178,12 +180,7 @@ function renumberStrings<T>(value: T, renumber: Map<number, number>): T {
   return value;
 }
 
-/**
- * 解析并校验 LLM 输出的 JSON：
- * 1. 程序侧汇总 8 维得分计算 total_score / average_score，并按总分降序赋予 rank；
- * 2. 若传入 citations，则同步重排文本中的 [编号] 角标并生成 references 数组。
- */
-export function parseEvaluationJson(raw: string, citations: Citation[] = []): EvaluationReport {
+function parseJsonObject(raw: string): Record<string, unknown> {
   const jsonText = extractJsonText(raw);
   let parsed: unknown;
   try {
@@ -191,16 +188,13 @@ export function parseEvaluationJson(raw: string, citations: Citation[] = []): Ev
   } catch (err) {
     throw new Error(`JSON 解析失败: ${err instanceof Error ? err.message : err}`);
   }
-  if (!parsed || typeof parsed !== "object") {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("顶层 JSON 必须是对象");
   }
-  const root = parsed as Record<string, unknown>;
+  return parsed as Record<string, unknown>;
+}
 
-  // 1. global_market
-  const gmRaw = root.global_market as Record<string, unknown> | undefined;
-  if (!gmRaw || typeof gmRaw !== "object") {
-    throw new Error("缺少 global_market 对象");
-  }
+function parseGlobalMarketObj(gmRaw: Record<string, unknown>): GlobalMarketAnalysis {
   const assetsRaw = gmRaw.assets;
   if (!Array.isArray(assetsRaw) || assetsRaw.length === 0) {
     throw new Error("global_market.assets 必须是非空数组");
@@ -216,7 +210,7 @@ export function parseEvaluationJson(raw: string, citations: Citation[] = []): Ev
     };
   });
 
-  const global_market: GlobalMarketAnalysis = {
+  return {
     regime: assertEnum(gmRaw.regime, REGIME_VALUES, "global_market.regime"),
     risk_appetite: assertEnum(gmRaw.risk_appetite, RISK_APPETITE_VALUES, "global_market.risk_appetite"),
     summary: assertNonEmptyString(gmRaw.summary, "global_market.summary"),
@@ -224,8 +218,28 @@ export function parseEvaluationJson(raw: string, citations: Citation[] = []): Ev
     a_share_cycle: assertEnum(gmRaw.a_share_cycle, CYCLE_VALUES, "global_market.a_share_cycle"),
     a_share_impact: assertNonEmptyString(gmRaw.a_share_impact, "global_market.a_share_impact"),
   };
+}
 
-  // 2. sectors（程序侧计分与排序）
+function parseOptionalKeywords(val: unknown): string[] | undefined {
+  if (!Array.isArray(val)) return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of val) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (trimmed.length < 2) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(trimmed);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function parseSectorsAndConclusionObj(root: Record<string, unknown>): {
+  sectors: SectorEvaluation[];
+  conclusion: EvaluationConclusion;
+} {
   if (!Array.isArray(root.sectors) || root.sectors.length === 0) {
     throw new Error("sectors 必须是非空数组");
   }
@@ -248,10 +262,12 @@ export function parseEvaluationJson(raw: string, citations: Citation[] = []): Ev
 
     const total_score = DIMENSION_KEYS.reduce((sum, key) => sum + scores[key].score, 0);
     const average_score = Number((total_score / DIMENSION_KEYS.length).toFixed(1));
+    const keywords = parseOptionalKeywords(s.keywords);
 
     return {
       rank: 0,
       sector: assertNonEmptyString(s.sector, `sectors[${i}].sector`),
+      ...(keywords ? { keywords } : {}),
       leaders_or_catalyst: assertNonEmptyString(s.leaders_or_catalyst, `sectors[${i}].leaders_or_catalyst`),
       scores,
       risk: assertNonEmptyString(s.risk, `sectors[${i}].risk`),
@@ -265,7 +281,6 @@ export function parseEvaluationJson(raw: string, citations: Citation[] = []): Ev
     s.rank = idx + 1;
   });
 
-  // 3. conclusion
   const cRaw = root.conclusion as Record<string, unknown> | undefined;
   if (!cRaw || typeof cRaw !== "object") {
     throw new Error("缺少 conclusion 对象");
@@ -278,7 +293,35 @@ export function parseEvaluationJson(raw: string, citations: Citation[] = []): Ev
     next_day_strategy: assertNonEmptyString(cRaw.next_day_strategy, "conclusion.next_day_strategy"),
   };
 
-  // 4. references（按实际引用的编号重排并附带标题与链接）
+  return { sectors, conclusion };
+}
+
+/** 阶段 1 解析：仅解析并校验 global_market（兼容包裹在 global_market 字段或顶层直接返回）。 */
+export function parseGlobalMarketJson(raw: string): GlobalMarketAnalysis {
+  const root = parseJsonObject(raw);
+  const gmRaw =
+    root.global_market && typeof root.global_market === "object" && !Array.isArray(root.global_market)
+      ? (root.global_market as Record<string, unknown>)
+      : root;
+  return parseGlobalMarketObj(gmRaw);
+}
+
+/** 阶段 2 解析：解析并校验 sectors + conclusion，程序侧计算 8 维总分、均分与排名。 */
+export function parseSectorsAndConclusionJson(raw: string): {
+  sectors: SectorEvaluation[];
+  conclusion: EvaluationConclusion;
+} {
+  const root = parseJsonObject(raw);
+  return parseSectorsAndConclusionObj(root);
+}
+
+/** 将两阶段结果合并为完整 EvaluationReport，并统一重排 [编号] 引用与生成 references。 */
+export function assembleEvaluationReport(
+  global_market: GlobalMarketAnalysis,
+  sectors: SectorEvaluation[],
+  conclusion: EvaluationConclusion,
+  citations: Citation[] = [],
+): EvaluationReport {
   const baseBody = { global_market, sectors, conclusion };
   if (citations.length === 0) {
     return { ...baseBody, references: [] };
@@ -299,4 +342,20 @@ export function parseEvaluationJson(raw: string, citations: Citation[] = []): Ev
   }));
 
   return { ...renumberedBody, references };
+}
+
+/**
+ * 解析并校验单次完整 LLM 输出的 JSON：
+ * 1. 程序侧汇总 8 维得分计算 total_score / average_score，并按总分降序赋予 rank；
+ * 2. 若传入 citations，则同步重排文本中的 [编号] 角标并生成 references 数组。
+ */
+export function parseEvaluationJson(raw: string, citations: Citation[] = []): EvaluationReport {
+  const root = parseJsonObject(raw);
+  const gmRaw = root.global_market as Record<string, unknown> | undefined;
+  if (!gmRaw || typeof gmRaw !== "object") {
+    throw new Error("缺少 global_market 对象");
+  }
+  const global_market = parseGlobalMarketObj(gmRaw);
+  const { sectors, conclusion } = parseSectorsAndConclusionObj(root);
+  return assembleEvaluationReport(global_market, sectors, conclusion, citations);
 }

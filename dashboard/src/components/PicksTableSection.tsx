@@ -7,6 +7,7 @@ import {
   ExternalLink,
   FileSpreadsheet,
   Filter,
+  PanelRightOpen,
   RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
@@ -76,6 +77,22 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
   const [sortKey, setSortKey] = React.useState<SortKey>('finalScore');
   const [sortDir, setSortDir] = React.useState<'asc' | 'desc'>('desc');
   const [selectedCode, setSelectedCode] = React.useState<string | null>(null);
+  const [detailCollapsed, setDetailCollapsed] = React.useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('trenddetect:detail-sidebar-collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const updateDetailCollapsed = React.useCallback((next: boolean) => {
+    setDetailCollapsed(next);
+    try {
+      window.localStorage.setItem('trenddetect:detail-sidebar-collapsed', next ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   // Optional custom weight simulator
   const [showWeights, setShowWeights] = React.useState(false);
@@ -217,6 +234,17 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
           下周潜力榜单数据库
         </h2>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          {isWide && activePick && detailCollapsed && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => updateDetailCollapsed(false)}
+              title="展开右侧个股详情栏"
+            >
+              <PanelRightOpen size={12} />
+              展开详情
+            </button>
+          )}
           <button
             type="button"
             className={`btn ${showWeights || isCustomWeights ? 'btn-primary' : ''}`}
@@ -391,8 +419,8 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
       </div>
 
       {/* Main Dense Table + Widescreen Right Detail Sidebar */}
-      <div className={isWide ? 'master-detail-layout' : undefined}>
-        <div className={isWide ? 'master-pane' : undefined}>
+      <div className={isWide && !detailCollapsed ? 'master-detail-layout' : undefined}>
+        <div className={isWide && !detailCollapsed ? 'master-pane' : undefined}>
           <div className="table-wrap" style={{ maxHeight: isWide ? 'calc(100vh - 200px)' : 620, overflowY: 'auto' }}>
             <table className="notion-table">
               <thead>
@@ -457,7 +485,7 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
                 const isLeader = p.matchedSector?.isDirectLeader || p.tags.includes('报告点名龙头');
                 const hasAvoidTag = p.tags.includes('含规避题材');
                 const xueqiuUrl = getXueqiuStockUrl(p.code);
-                const isSelected = isWide && activePick?.code === p.code;
+                const isSelected = isWide && !detailCollapsed && activePick?.code === p.code;
                 return (
                   <tr
                     key={p.code}
@@ -465,6 +493,7 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
                     onClick={() => {
                       if (isWide) {
                         setSelectedCode(p.code);
+                        if (detailCollapsed) updateDetailCollapsed(false);
                       } else {
                         onSelectPick(p);
                       }
@@ -652,7 +681,7 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
       </div>
         </div>
 
-        {isWide && activePick && (
+        {isWide && activePick && !detailCollapsed && (
           <div className="detail-sidebar-pane">
             <StockDetailPanel
               data={data}
@@ -660,6 +689,7 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
               mode="sidebar"
               onOpenSector={onOpenSector}
               onOpenFullPage={() => onSelectPick(activePick)}
+              onCollapse={() => updateDetailCollapsed(true)}
               onPrev={prevPick ? () => setSelectedCode(prevPick.code) : undefined}
               onNext={nextPick ? () => setSelectedCode(nextPick.code) : undefined}
               prevTitle={prevPick ? `上一只：${prevPick.name}` : '已是第一只'}

@@ -17,6 +17,7 @@ export interface SectorDimensionScores {
 export interface SectorReport {
   rank: number;
   sector: string;
+  keywords?: string[];
   leaders_or_catalyst: string;
   scores: SectorDimensionScores;
   risk: string;
@@ -158,6 +159,7 @@ export interface WeeklyPicksData {
   sectors: SectorReport[];
   picks: WeeklyPick[];
   references: ReferenceItem[];
+  stockCodes?: Record<string, string>;
   _meta?: {
     jsonPath: string;
     csvPath: string;

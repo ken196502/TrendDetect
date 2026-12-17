@@ -1,4 +1,4 @@
-import type { Conclusion, ControlLevel, PositionStage, SectorDimensionScores, SectorReport, Tier, WeeklyPick } from '../types';
+import type { Conclusion, ControlLevel, PositionStage, SectorDimensionScores, SectorReport, Tier, WeeklyPick, WeeklyPicksData } from '../types';
 
 export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return '-';
@@ -102,6 +102,20 @@ export function getXueqiuStockUrl(code: string): string {
 /** 在新窗口打开雪球个股页面。 */
 export function openXueqiuStock(code: string): void {
   window.open(getXueqiuStockUrl(code), '_blank', 'noopener,noreferrer');
+}
+
+/** 合并榜单 picks 与后端附带的 stockCodes，生成「股票简称 → 6位代码」映射。 */
+export function buildStockCodeMap(data: Pick<WeeklyPicksData, 'picks' | 'stockCodes'>): Record<string, string> {
+  const map: Record<string, string> = {};
+  if (data.stockCodes) {
+    for (const [name, code] of Object.entries(data.stockCodes)) {
+      if (name && code) map[name] = code;
+    }
+  }
+  for (const p of data.picks) {
+    if (p.name && p.code) map[p.name] = p.code;
+  }
+  return map;
 }
 
 export type DimensionKey = keyof SectorDimensionScores;

@@ -8,12 +8,14 @@ import {
   Database,
   ExternalLink,
   Flame,
+  PanelRightOpen,
   Sparkles,
   TrendingUp,
 } from 'lucide-react';
 import type { WeeklyPicksData } from '../types';
 import type { AppRoute } from '../utils/router';
 import {
+  buildStockCodeMap,
   DIMENSION_LABELS,
   formatNetAmtWan,
   formatShortDate,
@@ -48,12 +50,29 @@ export const SectorDetailPage: React.FC<SectorDetailPageProps> = ({
   const { sectors, conclusion, picks, references } = data;
   const isWide = useIsWideScreen();
   const [selectedCode, setSelectedCode] = React.useState<string | null>(null);
+  const [detailCollapsed, setDetailCollapsed] = React.useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('trenddetect:detail-sidebar-collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const updateDetailCollapsed = React.useCallback((next: boolean) => {
+    setDetailCollapsed(next);
+    try {
+      window.localStorage.setItem('trenddetect:detail-sidebar-collapsed', next ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const sectorIdx = sectors.findIndex((s) => s.sector === sectorName);
   const sector = sectorIdx >= 0 ? sectors[sectorIdx] : null;
   const prevSector = sectorIdx > 0 ? sectors[sectorIdx - 1] : null;
   const nextSector = sectorIdx >= 0 && sectorIdx < sectors.length - 1 ? sectors[sectorIdx + 1] : null;
 
   const activeDimKeys = React.useMemo(() => getActiveDimensionKeys(sectors), [sectors]);
+  const stockCodes = React.useMemo(() => buildStockCodeMap(data), [data]);
 
   const sectorPicksAll = React.useMemo(
     () => picks.filter((p) => p.matchedSector?.sector === sectorName),
@@ -176,20 +195,10 @@ export const SectorDetailPage: React.FC<SectorDetailPageProps> = ({
         </div>
       </div>
 
-      {/* Two-Column Sector Summary: Left (Catalyst + N-Dim Breakdown) | Right (Risk + Key Metrics) */}
+      {/* Two-Column Sector Summary: Left (N-Dim Breakdown) | Right (Catalyst + Risk + Key Metrics) */}
       <div className="sector-summary-grid">
         {/* Left Column */}
         <div className="sector-summary-col">
-          <div className="callout" style={{ padding: '9px 12px' }}>
-            <TrendingUp size={14} className="callout-icon" />
-            <div className="callout-body" style={{ fontSize: 12 }}>
-              <div className="callout-title" style={{ marginBottom: 3 }}>龙头梯队与核心催化</div>
-              <div>
-                <CitationText text={sector.leaders_or_catalyst} references={references} />
-              </div>
-            </div>
-          </div>
-
           <div className="card sector-dims-card">
             <div className="sector-dims-header">
               <span className="sidebar-sub-title">
@@ -224,6 +233,20 @@ export const SectorDetailPage: React.FC<SectorDetailPageProps> = ({
 
         {/* Right Column */}
         <div className="sector-summary-col">
+          <div className="callout" style={{ padding: '9px 12px' }}>
+            <TrendingUp size={14} className="callout-icon" />
+            <div className="callout-body" style={{ fontSize: 12 }}>
+              <div className="callout-title" style={{ marginBottom: 3 }}>龙头梯队与核心催化</div>
+              <div>
+                <CitationText
+                  text={sector.leaders_or_catalyst}
+                  references={references}
+                  stockCodes={stockCodes}
+                />
+              </div>
+            </div>
+          </div>
+
           <div className="callout callout-warn" style={{ padding: '9px 12px' }}>
             <AlertTriangle size={14} className="callout-icon" style={{ color: '#93291e' }} />
             <div className="callout-body" style={{ fontSize: 12 }}>
@@ -310,10 +333,21 @@ export const SectorDetailPage: React.FC<SectorDetailPageProps> = ({
             )}
           </div>
           {!isWide && <span className="section-subtitle">点击个股进入深度详情页</span>}
+          {isWide && activePick && detailCollapsed && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => updateDetailCollapsed(false)}
+              title="展开右侧个股详情栏"
+            >
+              <PanelRightOpen size={12} />
+              展开详情
+            </button>
+          )}
         </div>
 
-        <div className={isWide ? 'master-detail-layout' : undefined}>
-          <div className={isWide ? 'master-pane' : undefined}>
+        <div className={isWide && !detailCollapsed ? 'master-detail-layout' : undefined}>
+          <div className={isWide && !detailCollapsed ? 'master-pane' : undefined}>
             <div className="table-wrap">
               <table className="notion-table">
                 <thead>
@@ -342,7 +376,7 @@ export const SectorDetailPage: React.FC<SectorDetailPageProps> = ({
                   ) : (
                     sectorPicks.map((p) => {
                       const isLeader = p.matchedSector?.isDirectLeader || p.tags.includes('报告点名龙头');
-                      const isSelected = isWide && activePick?.code === p.code;
+                      const isSelected = isWide && !detailCollapsed && activePick?.code === p.code;
                       return (
                         <tr
                           key={p.code}
@@ -350,6 +384,7 @@ export const SectorDetailPage: React.FC<SectorDetailPageProps> = ({
                           onClick={() => {
                             if (isWide) {
                               setSelectedCode(p.code);
+                              if (detailCollapsed) updateDetailCollapsed(false);
                             } else {
                               onNavigate({ kind: 'stock', code: p.code, from: `sector:${sector.sector}` });
                             }
@@ -470,7 +505,7 @@ export const SectorDetailPage: React.FC<SectorDetailPageProps> = ({
             </div>
           </div>
 
-          {isWide && activePick && (
+          {isWide && activePick && !detailCollapsed && (
             <div className="detail-sidebar-pane">
               <StockDetailPanel
                 data={data}
@@ -481,6 +516,7 @@ export const SectorDetailPage: React.FC<SectorDetailPageProps> = ({
                 onOpenFullPage={() =>
                   onNavigate({ kind: 'stock', code: activePick.code, from: `sector:${sector.sector}` })
                 }
+                onCollapse={() => updateDetailCollapsed(true)}
                 onPrev={prevPick ? () => setSelectedCode(prevPick.code) : undefined}
                 onNext={nextPick ? () => setSelectedCode(nextPick.code) : undefined}
                 prevTitle={prevPick ? `上一只：${prevPick.name}` : '已是第一只'}

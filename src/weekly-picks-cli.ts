@@ -18,7 +18,7 @@ import {
   loadEvaluationReport,
   runEvaluationReport,
 } from "./report-service.ts";
-import { openDb } from "./sqlite.ts";
+import { openDb, readAllLimitUpRows } from "./sqlite.ts";
 import {
   buildWeeklyPicks,
   formatWeeklyPicksTerminal,
@@ -223,27 +223,47 @@ async function getEvaluationReport(): Promise<EvaluationReport> {
   return report;
 }
 
-async function getLhbByStock(): Promise<Map<string, StockLhbControl>> {
+async function getLhbData(): Promise<{
+  byStock: Map<string, StockLhbControl>;
+  nameCodeMap: Map<string, string>;
+}> {
   try {
     const records = await fetchRecentLhbRecords(Math.max(days, 10));
-    const map = aggregateLhbByStock(records);
-    console.log(`[weekly-picks] 东财龙虎榜清洗完成：${records.length} 条记录，覆盖 ${map.size} 只个股`);
-    return map;
+    const byStock = aggregateLhbByStock(records);
+    const nameCodeMap = new Map<string, string>();
+    for (const rec of records) {
+      if (rec.name && rec.code) nameCodeMap.set(rec.name, rec.code);
+    }
+    console.log(`[weekly-picks] 东财龙虎榜清洗完成：${records.length} 条记录，覆盖 ${byStock.size} 只个股`);
+    return { byStock, nameCodeMap };
   } catch (err) {
     console.error(
       `[weekly-picks] 东财龙虎榜抓取失败（非致命，跳过控盘度附加）: ${err instanceof Error ? err.message : err}`,
     );
-    return new Map();
+    return { byStock: new Map(), nameCodeMap: new Map() };
   }
 }
 
 try {
   // 三个模块互不干扰，并发执行
-  const [momentumDataset, evaluationReport, lhbByStock] = await Promise.all([
+  const [momentumDataset, evaluationReport, lhbData] = await Promise.all([
     getMomentumDataset(),
     getEvaluationReport(),
-    getLhbByStock(),
+    getLhbData(),
   ]);
+
+  // 合并 SQLite 涨停全量股票与龙虎榜股票的「简称 → 代码」字典，确保报告点名龙头均能生成雪球链接
+  const extraNameCodeMap = new Map<string, string>(lhbData.nameCodeMap);
+  if (await fileExists(dbPath)) {
+    try {
+      const dbRows = readAllLimitUpRows(dbPath, Math.max(reportDays, 30));
+      for (const row of dbRows) {
+        if (row.name && row.code) extraNameCodeMap.set(row.name, row.code);
+      }
+    } catch {
+      // 忽略本地库读取异常，回退龙虎榜与动量字典
+    }
+  }
 
   const weeklyReport = buildWeeklyPicks(
     momentumDataset.records,
@@ -256,7 +276,8 @@ try {
       newsWeight,
       activityWeight,
     },
-    lhbByStock,
+    lhbData.byStock,
+    extraNameCodeMap,
   );
 
   await mkdir(path.dirname(outCsvPath), { recursive: true });

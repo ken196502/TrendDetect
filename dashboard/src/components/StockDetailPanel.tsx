@@ -8,6 +8,7 @@ import {
   Flame,
   Layers,
   Maximize2,
+  PanelRightClose,
   ShieldAlert,
   Sparkles,
   Star,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { PickKLine, WeeklyPick, WeeklyPicksData } from '../types';
 import {
+  buildStockCodeMap,
   formatNetAmtWan,
   formatPct,
   formatShortDate,
@@ -24,6 +26,7 @@ import {
   getTierTagClass,
   getXueqiuStockUrl,
 } from '../utils/format';
+import { CitationText } from './CitationText';
 
 type KlinePeriod = 'day' | 'week' | 'month';
 
@@ -191,6 +194,7 @@ interface StockDetailPanelProps {
   mode: 'page' | 'sidebar';
   onOpenSector: (sector: string) => void;
   onOpenFullPage?: () => void;
+  onCollapse?: () => void;
   onPrev?: () => void;
   onNext?: () => void;
   prevTitle?: string;
@@ -204,13 +208,15 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
   mode,
   onOpenSector,
   onOpenFullPage,
+  onCollapse,
   onPrev,
   onNext,
   prevTitle,
   nextTitle,
   currentSectorContext,
 }) => {
-  const { sectors } = data;
+  const { sectors, references } = data;
+  const stockCodes = React.useMemo(() => buildStockCodeMap(data), [data]);
   const [klinePeriod, setKlinePeriod] = React.useState<KlinePeriod>('day');
   const isSidebar = mode === 'sidebar';
 
@@ -450,7 +456,12 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
         </div>
 
         <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-          {pick.matchedSector.leadersOrCatalyst.replace(/\[\d+\]/g, '')}
+          <CitationText
+            text={pick.matchedSector.leadersOrCatalyst}
+            references={references}
+            stockCodes={stockCodes}
+            stripCitations
+          />
         </div>
 
         {pick.matchedSector.matchedKeywords.length > 0 && (
@@ -542,6 +553,17 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
                   aria-label="在独立页面打开详情"
                 >
                   <Maximize2 size={12} />
+                </button>
+              )}
+              {onCollapse && (
+                <button
+                  type="button"
+                  className="btn btn-icon-only"
+                  onClick={onCollapse}
+                  title="收起详情侧边栏"
+                  aria-label="收起详情侧边栏"
+                >
+                  <PanelRightClose size={13} />
                 </button>
               )}
             </div>

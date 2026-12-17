@@ -104,6 +104,8 @@ export interface WeeklyPicksReport {
   sectors: EvaluationReport["sectors"];
   picks: WeeklyPickItem[];
   references: EvaluationReport["references"];
+  /** 报告文本（如龙头梯队与核心催化）中提及个股的「股票简称 → 6位代码」映射，供前端自动生成雪球链接 */
+  stockCodes?: Record<string, string>;
 }
 
 /**
@@ -137,6 +139,27 @@ const SECTOR_SYNONYM_GROUPS: string[][] = [
 
 const GENERIC_SUFFIX_RE = /(概念|板块|产业链|产业|行业|主题|方向|主线|支线|赛道|龙头|梯队)$/g;
 const ASCII_TOKEN_RE = /^[a-z0-9]+$/;
+/** 过宽泛的通用词：即便 LLM 误输出在 keywords 中也不用于个股归类，避免误伤无关标的。 */
+const OVERLY_BROAD_KEYWORDS = new Set([
+  "ai",
+  "科技",
+  "概念",
+  "板块",
+  "主线",
+  "支线",
+  "龙头",
+  "题材",
+  "热点",
+  "风格",
+  "防御",
+  "抱团",
+  "补涨",
+  "反抽",
+  "高标",
+  "华为",
+  "国资",
+  "重组",
+]);
 
 function normalizeText(text: string): string {
   return text.trim().toLowerCase();
@@ -193,6 +216,9 @@ function expandWithSynonyms(keywords: string[]): Set<string> {
     const hit = keywords.some((kw) =>
       normGroup.some((g) => {
         if (kw === g) return true;
+        // 短 ASCII 词（如 ai / vr / mr / ip）必须精确相等，避免 "ai算力" / "ai眼镜" 过度泛化到整个泛 AI 组
+        if (ASCII_TOKEN_RE.test(g) && g.length <= 3) return false;
+        if (ASCII_TOKEN_RE.test(kw) && kw.length <= 3) return false;
         if (ASCII_TOKEN_RE.test(g) || ASCII_TOKEN_RE.test(kw)) {
           return textContainsKeyword(kw, g) || textContainsKeyword(g, kw);
         }
@@ -294,8 +320,23 @@ interface SectorMatcher {
 function buildSectorMatchers(report: EvaluationReport): SectorMatcher[] {
   return report.sectors.map((sector) => {
     const directKeywords = extractKeywords(sector.sector);
-    const expandedKeywords = expandWithSynonyms(directKeywords);
     const tier = resolveSectorTier(sector.sector, report.conclusion);
+
+    // 优先使用 LLM 输出的板块专属 keywords（避免硬编码同义词表滞后或误泛化）；旧 report.json 无该字段时回退同义词表
+    let expandedKeywords: Set<string>;
+    if (sector.keywords && sector.keywords.length > 0) {
+      expandedKeywords = new Set<string>(directKeywords);
+      for (const rawKw of sector.keywords) {
+        for (const kw of extractKeywords(rawKw)) {
+          if (kw.length >= 2 && !OVERLY_BROAD_KEYWORDS.has(kw)) {
+            expandedKeywords.add(kw);
+          }
+        }
+      }
+    } else {
+      expandedKeywords = expandWithSynonyms(directKeywords);
+    }
+
     return { sector, tier, directKeywords, expandedKeywords };
   });
 }
@@ -335,6 +376,7 @@ function matchStockToReport(
       return false;
     });
 
+  const hasExplicitReason = reasonText.length > 0;
   const hits: { info: MatchedSectorInfo; score: number; directHits: number; inReason: boolean }[] = [];
 
   for (const m of matchers) {
@@ -350,7 +392,7 @@ function matchStockToReport(
         matchedKeywords.add(kw);
         directHits += 1;
         inReason = true;
-      } else if (textContainsKeyword(sectorsText, kw) || stockKeywords.some((sk) => sk === kw)) {
+      } else if (!hasExplicitReason && (textContainsKeyword(sectorsText, kw) || stockKeywords.some((sk) => sk === kw))) {
         matchedKeywords.add(kw);
         directHits += 1;
       }
@@ -360,14 +402,14 @@ function matchStockToReport(
       if (textContainsKeyword(reasonText, kw)) {
         matchedKeywords.add(kw);
         inReason = true;
-      } else if (textContainsKeyword(sectorsText, kw) || stockKeywords.some((sk) => sk === kw)) {
+      } else if (!hasExplicitReason && (textContainsKeyword(sectorsText, kw) || stockKeywords.some((sk) => sk === kw))) {
         matchedKeywords.add(kw);
       }
     }
 
     if (isDirectLeader || matchedKeywords.size > 0) {
       let score = scoreSectorMatch(m.sector, m.tier, isDirectLeader, record.stock.maxBoardCount);
-      // 仅在历史所属板块命中而核心涨停原因未体现时，给予相关性折价
+      // 仅在缺失涨停原因、回退历史所属板块命中时，给予相关性折价
       if (!isDirectLeader && !inReason && m.tier !== "规避") {
         score = round1(clamp(score - 10, 0, 100));
       }
@@ -396,13 +438,16 @@ function matchStockToReport(
   }
 
   if (hits.length > 0) {
-    // 优先报告直接点名龙头 > 板块资讯分高 > 核心原因命中 > 直接关键词命中多 > 板块总分高
+    // 优先报告直接点名龙头 > 核心涨停原因命中 > 直接板块词命中 > 板块资讯分高 > 直接关键词命中多 > 板块总分高
     hits.sort((a, b) => {
       if (a.info.isDirectLeader !== b.info.isDirectLeader) {
         return a.info.isDirectLeader ? -1 : 1;
       }
-      if (b.score !== a.score) return b.score - a.score;
       if (a.inReason !== b.inReason) return a.inReason ? -1 : 1;
+      const aHasDirect = a.directHits > 0;
+      const bHasDirect = b.directHits > 0;
+      if (aHasDirect !== bHasDirect) return aHasDirect ? -1 : 1;
+      if (b.score !== a.score) return b.score - a.score;
       if (b.directHits !== a.directHits) return b.directHits - a.directHits;
       return b.info.totalScore - a.info.totalScore;
     });
@@ -573,11 +618,55 @@ function toPickKLines(period: PeriodMomentum | null, maxBars: number): PickKLine
 /**
  * 融合动量计算结果与资讯评估报告，生成下周潜力个股榜单。
  */
+/** 收集评估报告正文（尤其是龙头梯队与核心催化）中提及个股的「名称 → 6位代码」字典。 */
+function collectMentionedStockCodes(
+  evaluation: EvaluationReport,
+  momentumRecords: StockMomentumRecord[],
+  extraNameCodeMap?: Map<string, string>,
+): Record<string, string> {
+  const combined = new Map<string, string>();
+  if (extraNameCodeMap) {
+    for (const [name, code] of extraNameCodeMap.entries()) {
+      const cleanName = name.trim();
+      const cleanCode = code.trim();
+      if (cleanName.length >= 2 && /^\d{6}$/.test(cleanCode)) {
+        combined.set(cleanName, cleanCode);
+      }
+    }
+  }
+  for (const rec of momentumRecords) {
+    const cleanName = rec.stock.name.trim();
+    const cleanCode = rec.stock.code.trim();
+    if (cleanName.length >= 2 && /^\d{6}$/.test(cleanCode)) {
+      combined.set(cleanName, cleanCode);
+    }
+  }
+  if (combined.size === 0) return {};
+
+  const corpusParts: string[] = [evaluation.conclusion.summary, evaluation.conclusion.next_day_strategy];
+  for (const s of evaluation.sectors) {
+    corpusParts.push(s.leaders_or_catalyst, s.risk);
+    for (const dim of Object.values(s.scores)) {
+      if (dim?.reason) corpusParts.push(dim.reason);
+    }
+  }
+  const corpus = corpusParts.join("\n");
+
+  const result: Record<string, string> = {};
+  for (const [name, code] of combined.entries()) {
+    if (corpus.includes(name)) {
+      result[name] = code;
+    }
+  }
+  return result;
+}
+
 export function buildWeeklyPicks(
   momentumRecords: StockMomentumRecord[],
   evaluation: EvaluationReport,
   opts: WeeklyPicksOptions = {},
   lhbByStock?: Map<string, StockLhbControl>,
+  extraNameCodeMap?: Map<string, string>,
 ): WeeklyPicksReport {
   const direction = opts.direction ?? "bull";
   const onlyMatched = opts.onlyMatched ?? false;
@@ -725,6 +814,8 @@ export function buildWeeklyPicks(
     item.rank = idx + 1;
   });
 
+  const stockCodes = collectMentionedStockCodes(evaluation, momentumRecords, extraNameCodeMap);
+
   return {
     generatedAt: new Date().toISOString(),
     params: {
@@ -750,6 +841,7 @@ export function buildWeeklyPicks(
     sectors: evaluation.sectors,
     picks: items,
     references: evaluation.references,
+    ...(Object.keys(stockCodes).length > 0 ? { stockCodes } : {}),
   };
 }
 

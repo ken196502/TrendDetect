@@ -101,7 +101,24 @@ a {
   top: 0;
   height: 100vh;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 12px 8px;
+  transition: width 0.16s ease, padding 0.16s ease, border-color 0.16s ease;
+}
+
+.sidebar.is-collapsed {
+  width: 0;
+  padding-left: 0;
+  padding-right: 0;
+  border-right-color: transparent;
+  overflow: hidden;
+}
+
+.sidebar-header-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 8px;
 }
 
 .sidebar-brand {
@@ -109,16 +126,21 @@ a {
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
-  margin-bottom: 8px;
   border-radius: var(--radius-md);
 }
 
 .sidebar-brand-btn {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   border: none;
   background: transparent;
   cursor: pointer;
   transition: background 0.12s ease;
+}
+
+.sidebar-collapse-btn {
+  flex-shrink: 0;
+  color: var(--text-muted);
 }
 
 .sidebar-brand-btn:hover {
@@ -703,6 +725,20 @@ a {
 .cite-chip:hover {
   background: var(--tag-blue-bg);
   color: var(--tag-blue-fg);
+}
+
+.stock-inline-link {
+  color: var(--tag-blue-fg);
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: rgba(24, 87, 122, 0.35);
+  text-underline-offset: 2px;
+  transition: color 0.12s ease, text-decoration-color 0.12s ease;
+}
+
+.stock-inline-link:hover {
+  color: #0e3d59;
+  text-decoration-color: #0e3d59;
 }
 
 /* Notion Database Table */

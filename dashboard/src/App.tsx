@@ -12,6 +12,8 @@ import {
   Flame,
   Layers,
   LayoutDashboard,
+  PanelLeftClose,
+  PanelLeftOpen,
   RefreshCw,
   ShieldAlert,
   TrendingUp,
@@ -54,6 +56,25 @@ export const App: React.FC = () => {
   const [refreshing, setRefreshing] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [mobileHeaderOpen, setMobileHeaderOpen] = React.useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = React.useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('trenddetect:left-sidebar-collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleSidebar = React.useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('trenddetect:left-sidebar-collapsed', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
 
   const { route, navigate, goBack } = useAppRouter();
 
@@ -278,21 +299,32 @@ export const App: React.FC = () => {
   return (
     <div className="app-shell">
       {/* Left Notion Sidebar */}
-      <aside className="sidebar">
-        <button
-          type="button"
-          className="sidebar-brand sidebar-brand-btn"
-          onClick={() => navigatePrimary('overview')}
-          title="返回总览首页"
-        >
-          <div className="sidebar-brand-icon">
-            <TrendingUp size={13} />
-          </div>
-          <div style={{ minWidth: 0, textAlign: 'left' }}>
-            <div className="sidebar-brand-title">TrendDetect</div>
-            <div className="sidebar-brand-sub">Weekly Picks Dashboard</div>
-          </div>
-        </button>
+      <aside className={`sidebar ${sidebarCollapsed ? 'is-collapsed' : ''}`} aria-hidden={sidebarCollapsed}>
+        <div className="sidebar-header-row">
+          <button
+            type="button"
+            className="sidebar-brand sidebar-brand-btn"
+            onClick={() => navigatePrimary('overview')}
+            title="返回总览首页"
+          >
+            <div className="sidebar-brand-icon">
+              <TrendingUp size={13} />
+            </div>
+            <div style={{ minWidth: 0, textAlign: 'left' }}>
+              <div className="sidebar-brand-title">TrendDetect</div>
+              <div className="sidebar-brand-sub">Weekly Picks Dashboard</div>
+            </div>
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon-only sidebar-collapse-btn"
+            onClick={toggleSidebar}
+            title="收起导航侧边栏"
+            aria-label="收起导航侧边栏"
+          >
+            <PanelLeftClose size={14} />
+          </button>
+        </div>
 
         <div className="sidebar-section-label">工作区导航</div>
         <nav style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -439,6 +471,17 @@ export const App: React.FC = () => {
 
             {/* Desktop left area: real clickable Breadcrumb trail */}
             <div className="topbar-left topbar-desktop-only">
+              {sidebarCollapsed && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-icon-only"
+                  onClick={toggleSidebar}
+                  title="展开导航侧边栏"
+                  aria-label="展开导航侧边栏"
+                >
+                  <PanelLeftOpen size={14} />
+                </button>
+              )}
               {isDetailRoute && (
                 <button
                   type="button"

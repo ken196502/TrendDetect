@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import type { Tier, WeeklyPick, WeeklyPicksData } from '../types';
 import {
+  buildStockCodeMap,
   DIMENSION_LABELS,
   getActiveDimensionKeys,
   getSectorMaxScore,
@@ -34,6 +35,7 @@ const TIER_DOT_COLORS: Record<Tier, string> = {
 export const AnalysisSection: React.FC<AnalysisSectionProps> = ({ data, onSelectPick, onOpenSector }) => {
   const { globalMarket, conclusion, sectors, picks, references } = data;
   const activeDimKeys = React.useMemo(() => getActiveDimensionKeys(sectors), [sectors]);
+  const stockCodes = React.useMemo(() => buildStockCodeMap(data), [data]);
   const [hoveredPick, setHoveredPick] = React.useState<WeeklyPick | null>(null);
   const [scatterTierFilter, setScatterTierFilter] = React.useState<Tier | 'ALL'>('ALL');
 
@@ -413,7 +415,12 @@ export const AnalysisSection: React.FC<AnalysisSectionProps> = ({ data, onSelect
                     overflow: 'hidden',
                   }}
                 >
-                  {sec.leaders_or_catalyst.replace(/\[\d+\]/g, '')}
+                  <CitationText
+                    text={sec.leaders_or_catalyst}
+                    references={references}
+                    stockCodes={stockCodes}
+                    stripCitations
+                  />
                 </div>
 
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>

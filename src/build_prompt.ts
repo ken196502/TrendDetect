@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Citation } from "./citations.ts";
+import type { GlobalMarketAnalysis } from "./evaluation.ts";
 import {
   EASTMONEY_LHB_PAGE_URL,
   fetchRecentLhbRecords,
@@ -208,12 +209,19 @@ function pickTopRow(rows: LimitUpRow[]): LimitUpRow {
   });
 }
 
+interface CompressedLimitUpData {
+  /** 仅近 N 日情绪周期与主线集中度概览（供宏观阶段研判 A 股情绪周期与运行模式） */
+  summary: string;
+  /** 完整压缩版（含概览 + 高辨识度老龙反抽抱团池 + 近 5 日连板梯队明细） */
+  full: string;
+}
+
 function compressLimitUpData(
   rows: LimitUpRow[],
   includesFirstBoard: boolean,
   summaryDays = 30,
   detailDays = 5
-): string {
+): CompressedLimitUpData {
   const byDate = new Map<string, LimitUpRow[]>();
   for (const row of rows) {
     const list = byDate.get(row.date) ?? [];
@@ -221,7 +229,9 @@ function compressLimitUpData(
     byDate.set(row.date, list);
   }
   const dates = Array.from(byDate.keys()).sort((a, b) => b.localeCompare(a));
-  if (dates.length === 0) return "（无可用涨停数据）";
+  if (dates.length === 0) {
+    return { summary: "（无可用涨停数据）", full: "（无可用涨停数据）" };
+  }
 
   // 2.1 近 N 日情绪周期、主线清晰度与抱团特征概览
   const summaryLines = [
@@ -363,7 +373,10 @@ function compressLimitUpData(
     }
   }
 
-  return [...summaryLines, ...recurringLines, ...detailLines].join("\n");
+  return {
+    summary: summaryLines.join("\n"),
+    full: [...summaryLines, ...recurringLines, ...detailLines].join("\n"),
+  };
 }
 
 // ================= 3. 快讯抓取（每条都带引用链接） =================
@@ -485,6 +498,15 @@ export interface BuildPromptResult {
   citations: Citation[];
 }
 
+export interface BuildTwoStagePromptsResult {
+  /** 阶段 1：全球宏观与 A 股情绪周期 Prompt */
+  macroPrompt: string;
+  /** 阶段 2：基于阶段 1 宏观结论生成板块 8 维评分与次日/下周策略 Prompt */
+  buildSectorsPrompt: (globalMarket: GlobalMarketAnalysis) => string;
+  /** 两阶段共享的统一编号引用池 */
+  citations: Citation[];
+}
+
 /** 将清洗后的东财龙虎榜“解读”列数据组装为带引用的 Prompt 素材（按板块聚合 + 高辨识度个股明细）。 */
 function buildLhbSourceItems(lhbRecords: CleanedLhbRecord[], limitUpRows: LimitUpRow[]): SourceItem[] {
   if (lhbRecords.length === 0) return [];
@@ -548,10 +570,39 @@ function buildLhbSourceItems(lhbRecords: CleanedLhbRecord[], limitUpRows: LimitU
   return items;
 }
 
-export async function buildPrompt(
+function formatSectionsWithCitations(
+  sections: { heading: string; items: SourceItem[] }[],
+  citations: Citation[],
+): string {
+  return sections
+    .map((section) => {
+      if (section.items.length === 0) {
+        return `========================================\n${section.heading}\n========================================\n（该来源本次无可用数据）`;
+      }
+      const lines = section.items.map((item) => {
+        citations.push({
+          id: citations.length + 1,
+          title: item.title,
+          url: item.url,
+          content: item.content,
+          raw: item.raw,
+        });
+        return `[${citations.length}] ${item.content}`;
+      });
+      return `========================================\n${section.heading}\n========================================\n${lines.join("\n")}`;
+    })
+    .join("\n\n");
+}
+
+/**
+ * 构建两段式评估 Prompt（共享同一套 [编号] 引用池）：
+ * - 阶段 1（macroPrompt）：全球宏观牛熊与 A 股情绪周期 / 运行模式研判 → 输出 global_market
+ * - 阶段 2（buildSectorsPrompt）：沿用阶段 1 宏观结论，结合科技/政策/龙虎榜/连板数据 → 输出 sectors + conclusion
+ */
+export async function buildTwoStagePrompts(
   csvPath = CSV_PATH,
-  opts: BuildPromptOptions = {}
-): Promise<BuildPromptResult> {
+  opts: BuildPromptOptions = {},
+): Promise<BuildTwoStagePromptsResult> {
   const { summaryDays = 30, detailDays = 5, dbPath = DB_PATH, now = new Date() } = opts;
   const nowStr = now.toISOString().replace("T", " ").slice(0, 16);
 
@@ -570,48 +621,39 @@ export async function buildPrompt(
   ]);
 
   let limitUpRows: LimitUpRow[];
-  let limitUpCompressed: string;
+  let limitUp: CompressedLimitUpData;
   if (dbPath && fs.existsSync(dbPath)) {
     limitUpRows = readAllLimitUpRows(dbPath, Math.max(summaryDays, 15));
-    limitUpCompressed = compressLimitUpData(limitUpRows, true, summaryDays, detailDays);
+    limitUp = compressLimitUpData(limitUpRows, true, summaryDays, detailDays);
   } else {
     limitUpRows = csvToLimitUpRows(csvPath);
-    limitUpCompressed = compressLimitUpData(limitUpRows, false, summaryDays, detailDays);
+    limitUp = compressLimitUpData(limitUpRows, false, summaryDays, detailDays);
   }
 
   const lhbItems = buildLhbSourceItems(lhbRecords, limitUpRows);
 
+  // 统一分配全局 [1..N] 引用编号，先分配宏观素材再分配板块素材
   const citations: Citation[] = [];
-  const sections: { heading: string; items: SourceItem[] }[] = [
-    { heading: "一、全球核心资产多周期走势（当日 / 5日 / 20日 / 60日与均线结构）", items: [...globalTrends, ...btcTrend] },
-    { heading: "二、A股核心与风格指数多周期走势（量能 / 红利 / 科技 / 小微盘）", items: ashareStyle },
-    { heading: "三、全球宏观与避险（美债 / 黄金 / 纳指）", items: macroNews },
-    { heading: "四、加密流动性与硬核科技催化（BTC / 科技）", items: [...btcNews, ...techNews] },
-    { heading: "五、A股政策与国内核心电报", items: policyNews },
-    { heading: "六、东方财富龙虎榜解读清洗与主力控盘度（已去重、识别机构/游资/做T/拉萨散户）", items: lhbItems },
-  ];
+  const macroSectionText = formatSectionsWithCitations(
+    [
+      { heading: "一、全球核心资产多周期走势（当日 / 5日 / 20日 / 60日与均线结构）", items: [...globalTrends, ...btcTrend] },
+      { heading: "二、A股核心与风格指数多周期走势（量能 / 红利 / 科技 / 小微盘）", items: ashareStyle },
+      { heading: "三、全球宏观与避险（美债 / 黄金 / 纳指）", items: macroNews },
+      { heading: "四、加密流动性快讯（BTC）", items: btcNews },
+    ],
+    citations,
+  );
+  const sectorSectionText = formatSectionsWithCitations(
+    [
+      { heading: "一、硬核科技催化", items: techNews },
+      { heading: "二、A股政策与国内核心电报", items: policyNews },
+      { heading: "三、东方财富龙虎榜解读清洗与主力控盘度（已去重、识别机构/游资/做T/拉萨散户）", items: lhbItems },
+    ],
+    citations,
+  );
 
-  const sectionText = sections
-    .map((section) => {
-      if (section.items.length === 0) {
-        return `========================================\n${section.heading}\n========================================\n（该来源本次无可用数据）`;
-      }
-      const lines = section.items.map((item) => {
-        citations.push({
-          id: citations.length + 1,
-          title: item.title,
-          url: item.url,
-          content: item.content,
-          raw: item.raw,
-        });
-        return `[${citations.length}] ${item.content}`;
-      });
-      return `========================================\n${section.heading}\n========================================\n${lines.join("\n")}`;
-    })
-    .join("\n\n");
-
-  const prompt = `你是一名顶级的跨资产宏观与A股短线情绪周期分析师。当前时间：${nowStr}。
-请结合以下【全球核心资产多周期走势】、【A股核心与风格指数多周期走势】、【全球宏观/避险/风险偏好快讯】、【加密流动性与科技催化】、【A股政策催化】、【东方财富龙虎榜解读清洗与主力控盘度】以及【A股连板情绪周期与抱团特征数据】，输出**严格合法的 JSON**（不要输出任何 JSON 之外的解释文字或 Markdown 标题）。
+  const macroPrompt = `你是一名顶级的跨资产宏观与A股短线情绪周期分析师。当前时间：${nowStr}。
+本阶段仅需完成【全球宏观牛熊研判】与【A股情绪周期/运行模式定性】，请结合以下素材，输出**严格合法的 JSON**（不要输出任何 JSON 之外的解释文字或 Markdown 标题）。
 
 【全球宏观牛熊研判要求（严禁仅凭单日波动定性）】
 - 必须综合各核心资产的 **5日（周度）、20日（月度）、60日（季度）涨跌幅、MA20/MA60 均线结构及 60 日区间分位/回撤** 来定性全球牛熊格局（regime）与风险偏好（risk_appetite）。
@@ -619,19 +661,7 @@ export async function buildPrompt(
 - 重点交叉验证跨资产中期信号：美股三大指数与 BTC 的中期趋势共振度、美债10Y收益率与美元指数的 20/60 日方向（流动性收紧 vs 宽松）、黄金/原油的避险与通胀趋势，以及离岸人民币中期方向对 A 股外资偏好的影响。
 
 【A股运行模式识别要求（主线扩散 vs 无主线抱团）】
-- 结合近30日全涨停家数、连板家数、高度板、主线集中度（≥40%主线清晰 / 25%-39%轮动偏散 / <25%无主线）、断板反包占比、高标板块助攻数，以及【A股风格指数多周期走势】（沪深300/中证红利 vs 科创50/中证2000/北证50/微盘股的当日与近5/20/60日强弱分化）与【高辨识度/老龙反抽抱团池】，明确区分当前是**主线扩散模式**还是**无主线/弱主线抱团模式**（情绪/辨识度抱团、防御/红利风格抱团或电风扇轮动）。
-- 若处于无主线抱团模式，不要强行凑主线或盲目推荐后排低位补涨，重点聚焦核心高辨识度抱团标的的去弱留强/分歧反包、风格防御方向及抱团瓦解风控信号。
-
-【1–5 分整数锚点打分标准（禁止小数，禁止 1–10 分）】
-从最近 5 个交易日连板梯队主线/支线、高辨识度抱团池（连板数据）及近期科技、政策催化中，筛选 **3–6 个** 最具代表性的核心板块（无主线时可纳入红利防御/高辨识度抱团方向），对以下 **8 个维度**分别打 **1–5 整数分**并给出 1–2 句具体理由（无需计算总分/均分，由下游程序统一计算）：
-- **macro_support（宏观支撑度）**：综合全球核心资产多周期趋势（5/20/60日及均线结构）与近期催化评判，1=明显宏观逆风压制，2=偏弱/外围拖累，3=中性/无明显映射，4=外围流动性或核心资产顺风催化，5=全球宏观与海外龙头强共振。
-- **policy_support（政策支持度）**：1=监管压制/政策利空，2=缺乏政策催化，3=中性/常规表态，4=明确部委或产业政策扶持，5=顶层重磅政策或突发强催化。
-- **theme_freshness（题材新鲜度）**：对照近30日主线演变（连板数据），1=高度审美疲劳/退潮老题材，2=反复炒作/预期透支，3=老题材新分支或老龙反抽回流，4=近期新发酵方向，5=全新硬核逻辑首次引爆。
-- **industry_outlook（产业朝阳度）**：1=夕阳/纯概念蹭热点，2=周期偏弱/缺乏景气支撑，3=平稳/存量博弈行业，4=明确景气上行或技术迭代期，5=高景气新质生产力/爆发式成长赛道。
-- **theme_grandeur（题材宏大度）**：衡量题材的产业天花板、时代叙事格局与跨世代想象空间，1=局部小众/纯短期事件驱动且缺乏延展空间，2=单一细分环节边际改善/市场空间有限，3=中等规模行业升级或阶段性主题，4=万亿级产业浪潮或国民经济支柱级变革（如AI应用、低空经济、人形机器人等），5=改变人类生产生活方式的下一个世代宏大产业（如商业航天、通用人工智能/算力基建、可控核聚变、脑机接口等）。
-- **substitution_prospect（题材替代前景）**：衡量对既有庞大存量市场的技术代际替代、国产自主可控替代或能源/形态替代空间，1=无明确替代逻辑/或本身属于被替代旧形态，2=替代逻辑偏弱/渗透率见顶或性价比不足，3=局部环节存在温和升级替换，4=明确的技术代际替代或国产替代加速期（如核心工业软件/高端设备国产化、固态电池、自动驾驶等），5=大规模确定性存量替代且渗透率处于快速爬坡爆发期（如电车替代油车、国产芯片/算力替代海外垄断、AI替代传统软件与人力等）。
-- **capital_control（主力控制度）**：结合近5日连板梯队与抱团池（连板数据）中的龙头高度、封板早晚（开盘分钟数）、板块助攻度、断板反包承接与梯队完整度，1=散乱跟风/无核心龙头，2=零星首板或独狼无助攻，3=有龙头或反包抱团但梯队一般，4=前排抢筹/梯队清晰或核心辨识度强抱团，5=高标领涨/一字缩量或强承接且板块梯队完整。
-- **main_force_control（主力控盘度）**：严格依据第六部分【东方财富龙虎榜解读清洗与主力控盘度】的席位结构与净买额评判，1=机构/卖一集中派发出货或拉萨散户(西藏资金)扎堆接盘、龙虎榜大幅净卖出，2=普通席位或主力做T偏出货为主、筹码松动发散，3=暂无龙虎榜上榜记录或买卖分歧均衡（主力做T/普通席位买入为主），4=出现单机构买入、买一主买或上海/浙江/广东等实力游资净买入且筹码锁定较好，5=多机构（≥2家）共振大额净买入或实力主力强势主买锁筹、净买占比高且无拉萨散户接盘。
+- 结合近${summaryDays}日全涨停家数、连板家数、高度板、主线集中度（≥40%主线清晰 / 25%-39%轮动偏散 / <25%无主线）、断板反包占比、高标板块助攻数，以及【A股风格指数多周期走势】（沪深300/中证红利 vs 科创50/中证2000/北证50/微盘股的当日与近5/20/60日强弱分化），明确区分当前是**主线扩散模式**还是**无主线/弱主线抱团模式**（情绪/辨识度抱团、防御/红利风格抱团或电风扇轮动）。
 
 【JSON 输出格式（字段名与枚举值必须严格匹配）】
 {
@@ -648,11 +678,50 @@ export async function buildPrompt(
       }
     ],
     "a_share_cycle": "冰点 | 启动 | 发酵 | 高潮 | 退潮 | 混沌（六选一）",
-    "a_share_impact": "结合A股风格指数多周期走势（当日及近5/20/60日分化）与近30日全涨停/连板高度/主线集中度/断板反包特征（连板数据），说明外部环境传导及当前运行模式（主线扩散 vs 无主线抱团）"
-  },
+    "a_share_impact": "结合A股风格指数多周期走势（当日及近5/20/60日分化）与近${summaryDays}日全涨停/连板高度/主线集中度/断板反包特征（连板数据），说明外部环境传导及当前运行模式（主线扩散 vs 无主线抱团）"
+  }
+}
+
+【引用标注要求】
+素材前的 [编号] 是引用编号。凡是 JSON 字符串值中的结论、事实或数据来自某条素材，就在对应句子句末用 [编号] 角标标注出处，例如（[3]）或（[3][7]）。一条素材被多处引用时可重复使用同一编号。不得编造未出现过的编号。
+字符串值里不要出现任何其他形式的方括号：第五部分【A股连板情绪周期概览】是本地统计口径、不需要引用编号，涉及它的表述直接写"（连板数据）"即可，不要写成方括号。
+不要输出参考资料列表、链接或引用说明。
+
+${macroSectionText}
+
+========================================
+五、A股连板情绪周期与主线集中度概览（压缩版）
+========================================
+${limitUp.summary}
+`;
+
+  const buildSectorsPrompt = (globalMarket: GlobalMarketAnalysis): string => {
+    const macroContextJson = JSON.stringify(globalMarket, null, 2);
+    return `你是一名顶级的A股短线情绪周期与主线板块轮动分析师。当前时间：${nowStr}。
+本阶段基于已确认的【前置全球宏观与A股情绪周期研判】，结合【硬核科技催化】、【A股政策催化】、【东方财富龙虎榜解读清洗与主力控盘度】及【A股连板情绪周期与抱团特征数据】，完成核心板块 **8 维评分** 与 **次日/下周作战策略分析**。
+请输出**严格合法的 JSON**（不要输出任何 JSON 之外的解释文字或 Markdown 标题）。
+
+【运行模式衔接要求】
+- 必须沿用前置宏观研判中已确定的全球格局（${globalMarket.regime} / ${globalMarket.risk_appetite}）与 A 股情绪周期（${globalMarket.a_share_cycle}），不要与之矛盾；在评价 macro_support 与撰写总判断时，可直接沿用前置研判中的 [编号] 引用。
+- 若前置研判指向无主线抱团模式，不要强行凑主线或盲目推荐后排低位补涨，重点聚焦核心高辨识度抱团标的的去弱留强/分歧反包、风格防御方向及抱团瓦解风控信号。
+
+【1–5 分整数锚点打分标准（禁止小数，禁止 1–10 分）】
+从最近 ${detailDays} 个交易日连板梯队主线/支线、高辨识度抱团池（连板数据）及近期科技、政策催化中，筛选 **3–6 个** 最具代表性的核心板块（无主线时可纳入红利防御/高辨识度抱团方向），为每个板块提供 **4–8 个精准的 keywords 核心匹配词**（紧扣细分环节/核心产品/技术术语，供程序按涨停原因精确归类个股；严禁填写 AI、科技、概念、华为概念、龙头、主线 等容易误伤无关个股的宽泛词），并对以下 **8 个维度**分别打 **1–5 整数分**并给出 1–2 句具体理由（无需计算总分/均分，由下游程序统一计算）：
+- **macro_support（宏观支撑度）**：综合前置全球宏观多周期研判与近期催化评判，1=明显宏观逆风压制，2=偏弱/外围拖累，3=中性/无明显映射，4=外围流动性或核心资产顺风催化，5=全球宏观与海外龙头强共振。
+- **policy_support（政策支持度）**：1=监管压制/政策利空，2=缺乏政策催化，3=中性/常规表态，4=明确部委或产业政策扶持，5=顶层重磅政策或突发强催化。
+- **theme_freshness（题材新鲜度）**：对照近${summaryDays}日主线演变（连板数据），1=高度审美疲劳/退潮老题材，2=反复炒作/预期透支，3=老题材新分支或老龙反抽回流，4=近期新发酵方向，5=全新硬核逻辑首次引爆。
+- **industry_outlook（产业朝阳度）**：1=夕阳/纯概念蹭热点，2=周期偏弱/缺乏景气支撑，3=平稳/存量博弈行业，4=明确景气上行或技术迭代期，5=高景气新质生产力/爆发式成长赛道。
+- **theme_grandeur（题材宏大度）**：衡量题材的产业天花板、时代叙事格局与跨世代想象空间，1=局部小众/纯短期事件驱动且缺乏延展空间，2=单一细分环节边际改善/市场空间有限，3=中等规模行业升级或阶段性主题，4=万亿级产业浪潮或国民经济支柱级变革（如AI应用、低空经济、人形机器人等），5=改变人类生产生活方式的下一个世代宏大产业（如商业航天、通用人工智能/算力基建、可控核聚变、脑机接口等）。
+- **substitution_prospect（题材替代前景）**：衡量对既有庞大存量市场的技术代际替代、国产自主可控替代或能源/形态替代空间，1=无明确替代逻辑/或本身属于被替代旧形态，2=替代逻辑偏弱/渗透率见顶或性价比不足，3=局部环节存在温和升级替换，4=明确的技术代际替代或国产替代加速期（如核心工业软件/高端设备国产化、固态电池、自动驾驶等），5=大规模确定性存量替代且渗透率处于快速爬坡爆发期（如电车替代油车、国产芯片/算力替代海外垄断、AI替代传统软件与人力等）。
+- **capital_control（主力控制度）**：结合近${detailDays}日连板梯队与抱团池（连板数据）中的龙头高度、封板早晚（开盘分钟数）、板块助攻度、断板反包承接与梯队完整度，1=散乱跟风/无核心龙头，2=零星首板或独狼无助攻，3=有龙头或反包抱团但梯队一般，4=前排抢筹/梯队清晰或核心辨识度强抱团，5=高标领涨/一字缩量或强承接且板块梯队完整。
+- **main_force_control（主力控盘度）**：严格依据第三部分【东方财富龙虎榜解读清洗与主力控盘度】的席位结构与净买额评判，1=机构/卖一集中派发出货或拉萨散户(西藏资金)扎堆接盘、龙虎榜大幅净卖出，2=普通席位或主力做T偏出货为主、筹码松动发散，3=暂无龙虎榜上榜记录或买卖分歧均衡（主力做T/普通席位买入为主），4=出现单机构买入、买一主买或上海/浙江/广东等实力游资净买入且筹码锁定较好，5=多机构（≥2家）共振大额净买入或实力主力强势主买锁筹、净买占比高且无拉萨散户接盘。
+
+【JSON 输出格式（字段名必须严格匹配，只需输出 sectors 与 conclusion）】
+{
   "sectors": [
     {
       "sector": "板块名称",
+      "keywords": ["4-8个精准核心匹配词（如算力、数据中心、AIDC、液冷、光模块；禁止泛词）"],
       "leaders_or_catalyst": "当前代表龙头/连板梯队/抱团标的（连板数据）或海外/政策催化来源；若尚无连板梯队请注明",
       "scores": {
         "macro_support": { "score": 1, "reason": "1-2句依据" },
@@ -664,41 +733,77 @@ export async function buildPrompt(
         "capital_control": { "score": 1, "reason": "1-2句依据" },
         "main_force_control": { "score": 1, "reason": "1-2句依据（引用龙虎榜清洗数据或注明暂无上榜）" }
       },
-      "risk": "1句该板块次日最需警惕的分歧/兑现/抱团瓦解或证伪风险"
+      "risk": "1句该板块次日/下周最需警惕的分歧/兑现/抱团瓦解或证伪风险"
     }
   ],
   "conclusion": {
-    "summary": "3-5句总判断（全球牛熊背景 + A股情绪阶段与主线扩散/无主线抱团定性 + 资金风格与核心共识方向）",
+    "summary": "3-5句总判断（全球牛熊背景 + A股情绪阶段与主线扩散/无主线抱团定性 + 资金风格与下周核心共识方向）",
     "focus_sectors": ["主攻板块名"],
     "watch_sectors": ["轮动观察板块名"],
     "avoid_sectors": ["规避/防退潮板块名"],
-    "next_day_strategy": "分模式给出次日应对思路（主线扩散看接力/低位补涨；无主线抱团看核心辨识度去弱留强/风格防御，不盲目追后排）及明确的盘中风控失效与切回主线触发信号"
+    "next_day_strategy": "分模式给出次日/下周应对思路（主线扩散看接力/低位补涨；无主线抱团看核心辨识度去弱留强/风格防御，不盲目追后排）及明确的盘中风控失效与切回主线触发信号"
   }
 }
 
 【引用标注要求】
-上面各条素材前的 [编号] 是引用编号。凡是 JSON 字符串值中的结论、事实或数据来自某条素材，就在对应句子句末用 [编号] 角标标注出处，例如（[3]）或（[3][7]）。一条素材被多处引用时可重复使用同一编号。不得编造未出现过的编号。
-字符串值里不要出现任何其他形式的方括号：第七部分【A股连板情绪周期与抱团特征数据】是本地统计口径、不需要引用编号，涉及它的表述直接写"（连板数据）"即可，不要写成方括号。
+下面各条素材前及前置宏观 JSON 中的 [编号] 是统一引用编号。凡是 JSON 字符串值中的结论、事实或数据来自某条素材，就在对应句子句末用 [编号] 角标标注出处，例如（[3]）或（[3][7]）。一条素材被多处引用时可重复使用同一编号。不得编造未出现过的编号。
+字符串值里不要出现任何其他形式的方括号：第四部分【A股连板情绪周期与抱团特征数据】是本地统计口径、不需要引用编号，涉及它的表述直接写"（连板数据）"即可，不要写成方括号。
 不要输出参考资料列表、链接或引用说明，参考资料由程序在渲染报告时统一在文末生成。
 
-${sectionText}
+========================================
+前置全球宏观与A股情绪周期研判（已确认）
+========================================
+${macroContextJson}
+
+${sectorSectionText}
 
 ========================================
-七、A股连板情绪周期与抱团特征数据（压缩版）
+四、A股连板情绪周期与抱团特征数据（压缩版）
 ========================================
-${limitUpCompressed}
+${limitUp.full}
 `;
+  };
 
+  return { macroPrompt, buildSectorsPrompt, citations };
+}
+
+/** 兼容入口：返回两阶段拼接文本用于单文件调试查看。 */
+export async function buildPrompt(
+  csvPath = CSV_PATH,
+  opts: BuildPromptOptions = {}
+): Promise<BuildPromptResult> {
+  const { macroPrompt, buildSectorsPrompt, citations } = await buildTwoStagePrompts(csvPath, opts);
+  const placeholderMacro: GlobalMarketAnalysis = {
+    regime: "震荡分化",
+    risk_appetite: "中性分化",
+    summary: "（此处在运行时自动注入阶段 1 宏观研判结果）",
+    assets: [],
+    a_share_cycle: "混沌",
+    a_share_impact: "（此处在运行时自动注入阶段 1 A股情绪传导结果）",
+  };
+  const prompt = `${macroPrompt}\n\n================ [STAGE 2: 板块与下周分析] ================\n\n${buildSectorsPrompt(placeholderMacro)}`;
   return { prompt, citations };
 }
 
-/** 直接运行本文件时：生成 prompt_ready.txt（便于单独调试 prompt）。 */
+/** 直接运行本文件时：生成两段式 prompt 调试文件（output/prompt_macro.txt、output/prompt_sectors.txt）。 */
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { prompt, citations } = await buildPrompt(CSV_PATH, { dbPath: DB_PATH });
-  fs.mkdirSync(path.dirname(OUTPUT_PATH), { recursive: true });
-  fs.writeFileSync(OUTPUT_PATH, prompt, "utf-8");
-  const estTokens = Math.round(prompt.length * 0.72);
-  console.log(`已生成: ${OUTPUT_PATH}`);
-  console.log(`引用条数: ${citations.length}`);
-  console.log(`总字符数: ${prompt.length.toLocaleString()} | 估算 Token: ~${estTokens.toLocaleString()}`);
+  const { macroPrompt, buildSectorsPrompt, citations } = await buildTwoStagePrompts(CSV_PATH, { dbPath: DB_PATH });
+  const placeholderMacro: GlobalMarketAnalysis = {
+    regime: "震荡分化",
+    risk_appetite: "中性分化",
+    summary: "（运行时自动注入阶段 1 宏观研判结果）",
+    assets: [],
+    a_share_cycle: "混沌",
+    a_share_impact: "（运行时自动注入阶段 1 A股情绪传导结果）",
+  };
+  const sectorsPrompt = buildSectorsPrompt(placeholderMacro);
+  const outDir = path.dirname(OUTPUT_PATH);
+  fs.mkdirSync(outDir, { recursive: true });
+  const macroPath = path.join(outDir, "prompt_macro.txt");
+  const sectorsPath = path.join(outDir, "prompt_sectors.txt");
+  fs.writeFileSync(macroPath, macroPrompt, "utf-8");
+  fs.writeFileSync(sectorsPath, sectorsPrompt, "utf-8");
+  console.log(`已生成阶段 1（宏观）: ${macroPath}（${macroPrompt.length.toLocaleString()} 字符，估算 ~${Math.round(macroPrompt.length * 0.72).toLocaleString()} tokens）`);
+  console.log(`已生成阶段 2（板块+下周分析）: ${sectorsPath}（${sectorsPrompt.length.toLocaleString()} 字符，估算 ~${Math.round(sectorsPrompt.length * 0.72).toLocaleString()} tokens）`);
+  console.log(`共享引用条数: ${citations.length}`);
 }
