@@ -126,11 +126,29 @@ export function extractJsonText(raw: string): string {
   return text.replace(/,(\s*[}\]])/g, "$1");
 }
 
+function coerceText(val: unknown): string {
+  if (typeof val === "string") return val.trim();
+  if (Array.isArray(val)) {
+    return val.map(coerceText).filter(Boolean).join("；");
+  }
+  if (val && typeof val === "object") {
+    const obj = val as Record<string, unknown>;
+    const preferred = obj.text ?? obj.summary ?? obj.reason ?? obj.warning ?? obj.description ?? obj.content;
+    if (preferred !== undefined) {
+      const text = coerceText(preferred);
+      if (text) return text;
+    }
+    return Object.values(obj).map(coerceText).filter(Boolean).join("；");
+  }
+  return "";
+}
+
 function assertNonEmptyString(val: unknown, field: string): string {
-  if (typeof val !== "string" || val.trim() === "") {
+  const text = coerceText(val);
+  if (text === "") {
     throw new Error(`字段 ${field} 必须是非空字符串`);
   }
-  return val.trim();
+  return text;
 }
 
 function assertEnum<T extends string>(val: unknown, allowed: readonly T[], field: string): T {
@@ -272,13 +290,19 @@ function parseSectorsAndConclusionObj(root: Record<string, unknown>): {
     const average_score = Number((total_score / DIMENSION_KEYS.length).toFixed(1));
     const keywords = parseOptionalKeywords(s.keywords);
 
+    const sectorName = assertNonEmptyString(s.sector, `sectors[${i}].sector`);
+    const riskText = coerceText(s.risk ?? s.risk_warning ?? s.risks);
+    if (!riskText) {
+      console.warn(`[evaluation] sectors[${i}].risk (${sectorName}) 为空，已使用默认风控提示兜底`);
+    }
+
     return {
       rank: 0,
-      sector: assertNonEmptyString(s.sector, `sectors[${i}].sector`),
+      sector: sectorName,
       ...(keywords ? { keywords } : {}),
       leaders_or_catalyst: assertNonEmptyString(s.leaders_or_catalyst, `sectors[${i}].leaders_or_catalyst`),
       scores,
-      risk: assertNonEmptyString(s.risk, `sectors[${i}].risk`),
+      risk: riskText || "警惕板块高位分歧、短线资金兑现及逻辑证伪风险",
       total_score,
       average_score,
     };

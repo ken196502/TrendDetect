@@ -744,7 +744,7 @@ ${limitUp.summary}
         "capital_control": { "score": 1, "reason": "1-2句依据" },
         "main_force_control": { "score": 1, "reason": "1-2句依据（引用龙虎榜清洗数据或注明暂无上榜）" }
       },
-      "risk": "1句该板块次日/下周最需警惕的分歧/兑现/抱团瓦解或证伪风险"
+      "risk": "1句该板块次日/下周最需警惕的分歧/兑现/抱团瓦解或证伪风险（必填非空字符串，不可省略）"
     }
   ],
   "conclusion": {

@@ -466,12 +466,18 @@ export async function runEvaluationReport(opts: RunReportOptions = {}): Promise<
     prompt: string,
     parser: (raw: string) => T,
   ): Promise<T> => {
+    let lastErrorMsg = "";
     for (let attempt = 1; attempt <= 2; attempt += 1) {
-      const raw = await callOpenAICompatibleLlm(prompt, opts.model, stageLabel);
+      const attemptPrompt =
+        attempt === 1
+          ? prompt
+          : `${prompt}\n\n【重要校验纠偏】你上一次输出的 JSON 未通过校验（错误：${lastErrorMsg}）。请逐个板块核对所有必需字段（特别是 sector、keywords、leaders_or_catalyst、scores 全8项、risk 以及 conclusion 全字段），确保均为非空值且格式严格合法。`;
+      const raw = await callOpenAICompatibleLlm(attemptPrompt, opts.model, stageLabel);
       try {
         return parser(raw);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
+        lastErrorMsg = msg;
         if (attempt >= 2) throw err;
         log(`[report:${stageLabel}] 输出解析/校验失败（${msg}），自动重试本阶段…`);
       }
