@@ -300,12 +300,11 @@ export const LeadersSection: React.FC<LeadersSectionProps> = ({
           </span>
         </div>
 
-        <div className="grid-3">
+        <div className="leaders-sector-strip">
           {sectorCards.cards.map(({ sector: sec, tier, sectorLeaders, mentionedOnly }) => (
             <div
               key={sec.sector}
-              className="card"
-              style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
+              className="card leaders-sector-card"
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
@@ -344,17 +343,7 @@ export const LeadersSection: React.FC<LeadersSectionProps> = ({
                 </div>
               </div>
 
-              <div
-                style={{
-                  fontSize: 12,
-                  lineHeight: 1.55,
-                  color: 'var(--text-secondary)',
-                  background: 'var(--bg-subtle)',
-                  border: '1px solid var(--border)',
-                  borderRadius: 'var(--radius-sm)',
-                  padding: '7px 9px',
-                }}
-              >
+              <div className="leaders-sector-catalyst">
                 <CitationText
                   text={sec.leaders_or_catalyst}
                   references={references}

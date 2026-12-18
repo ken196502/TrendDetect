@@ -682,6 +682,38 @@ a {
   gap: 10px;
 }
 
+.leaders-sector-strip {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+}
+
+.leaders-sector-card {
+  flex: 0 0 330px;
+  min-width: 0;
+  scroll-snap-align: start;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.leaders-sector-catalyst {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 6px 9px;
+  max-height: 92px;
+  overflow-y: auto;
+}
+
 /* Citation Chip */
 .cite-chip {
   display: inline-flex;
@@ -1507,6 +1539,9 @@ a {
 }
 
 @media (max-width: 640px) {
+  .leaders-sector-card {
+    flex: 0 0 280px;
+  }
   .sector-dim-row {
     flex-direction: column;
     gap: 3px;
