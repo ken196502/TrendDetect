@@ -28,6 +28,7 @@ import {
   getSectorMaxScore,
   getTierTagClass,
   getXueqiuStockUrl,
+  isLeaderPick,
 } from '../utils/format';
 
 import type { PicksViewKey } from '../utils/router';
@@ -134,7 +135,7 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
       if (p.tier === '观察') watch += 1;
       if (p.tier === '规避') avoid += 1;
       if (p.tier === '未命中') unmatched += 1;
-      if (p.matchedSector?.isDirectLeader || p.tags.includes('报告点名龙头')) leaders += 1;
+      if (isLeaderPick(p)) leaders += 1;
     }
     return { all: picks.length, focus, leaders, watch, avoid, unmatched };
   }, [picks]);
@@ -145,7 +146,7 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
       if (view === 'watch' && p.tier !== '观察') return false;
       if (view === 'avoid' && p.tier !== '规避') return false;
       if (view === 'unmatched' && p.tier !== '未命中') return false;
-      if (view === 'leaders' && !(p.matchedSector?.isDirectLeader || p.tags.includes('报告点名龙头'))) {
+      if (view === 'leaders' && !(isLeaderPick(p))) {
         return false;
       }
 
@@ -482,7 +483,7 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
             ) : (
               filteredPicks.map((p) => {
                 const displayScore = computeScore(p);
-                const isLeader = p.matchedSector?.isDirectLeader || p.tags.includes('报告点名龙头');
+                const isLeader = isLeaderPick(p);
                 const hasAvoidTag = p.tags.includes('含规避题材');
                 const xueqiuUrl = getXueqiuStockUrl(p.code);
                 const isSelected = isWide && !detailCollapsed && activePick?.code === p.code;

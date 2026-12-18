@@ -30,7 +30,7 @@ import {
   isLeaderPick,
 } from '../utils/format';
 
-type LeadersViewKey = 'all' | 'direct' | 'boards' | 'high';
+type LeadersViewKey = 'all' | 'latest' | 'high';
 type SortKey =
   | 'maxBoardCount'
   | 'finalScore'
@@ -96,27 +96,24 @@ export const LeadersSection: React.FC<LeadersSectionProps> = ({
   const pickCodeSet = React.useMemo(() => new Set(picks.map((p) => p.code)), [picks]);
   const pickNameSet = React.useMemo(() => new Set(picks.map((p) => p.name)), [picks]);
 
-  const leaderPool = React.useMemo(
-    () => picks.filter((p) => isLeaderPick(p) || p.maxBoardCount >= 2),
+  // 仅保留报告点名龙头；连板数高但未被报告点名的跟风股不算龙头
+  const leaderPool = React.useMemo(() => picks.filter(isLeaderPick), [picks]);
+
+  // 榜单中最新一个涨停日，用于区分「最新交易日仍涨停」与「近期已断板」的龙头
+  const latestDate = React.useMemo(
+    () => picks.reduce((max, p) => (p.latestLimitUpDate > max ? p.latestLimitUpDate : max), ''),
     [picks],
   );
 
   const counts = React.useMemo(() => {
-    let direct = 0;
-    let boards = 0;
+    let latest = 0;
     let high = 0;
     for (const p of leaderPool) {
-      if (isLeaderPick(p)) direct += 1;
-      if (p.maxBoardCount >= 2) boards += 1;
+      if (p.latestLimitUpDate === latestDate) latest += 1;
       if (p.maxBoardCount >= 3) high += 1;
     }
-    return {
-      all: leaderPool.length,
-      direct,
-      boards,
-      high,
-    };
-  }, [leaderPool]);
+    return { all: leaderPool.length, latest, high };
+  }, [leaderPool, latestDate]);
 
   const sectorCards = React.useMemo(() => {
     const sortedSectors = [...sectors].sort((a, b) => a.rank - b.rank);
@@ -125,7 +122,7 @@ export const LeadersSection: React.FC<LeadersSectionProps> = ({
     const cards = sortedSectors.map((sec) => {
       const tier = getSectorTier(sec.sector, conclusion);
       const sectorLeaders = picks
-        .filter((p) => p.matchedSector?.sector === sec.sector && (isLeaderPick(p) || p.maxBoardCount >= 2))
+        .filter((p) => p.matchedSector?.sector === sec.sector && isLeaderPick(p))
         .sort((a, b) => {
           const al = isLeaderPick(a) ? 1 : 0;
           const bl = isLeaderPick(b) ? 1 : 0;
@@ -156,8 +153,7 @@ export const LeadersSection: React.FC<LeadersSectionProps> = ({
 
   const filteredPicks = React.useMemo(() => {
     const list = leaderPool.filter((p) => {
-      if (view === 'direct' && !isLeaderPick(p)) return false;
-      if (view === 'boards' && p.maxBoardCount < 2) return false;
+      if (view === 'latest' && p.latestLimitUpDate !== latestDate) return false;
       if (view === 'high' && p.maxBoardCount < 3) return false;
 
       if (sectorFilter) {
@@ -192,7 +188,7 @@ export const LeadersSection: React.FC<LeadersSectionProps> = ({
       }
       return b.finalScore - a.finalScore;
     });
-  }, [leaderPool, view, sectorFilter, tierFilter, sortKey, sortDir]);
+  }, [leaderPool, latestDate, view, sectorFilter, tierFilter, sortKey, sortDir]);
 
   const activePick = React.useMemo(() => {
     if (selectedCode) {
@@ -226,10 +222,9 @@ export const LeadersSection: React.FC<LeadersSectionProps> = ({
   };
 
   const viewTabs: { key: LeadersViewKey; label: string; count: number }[] = [
-    { key: 'all', label: '全部龙头与连板', count: counts.all },
-    { key: 'direct', label: '报告点名龙头', count: counts.direct },
-    { key: 'boards', label: '连板梯队 (≥2板)', count: counts.boards },
-    { key: 'high', label: '高位预警 (≥3板)', count: counts.high },
+    { key: 'all', label: '报告点名龙头', count: counts.all },
+    { key: 'latest', label: `最新涨停日 (${latestDate.slice(5) || '-'})`, count: counts.latest },
+    { key: 'high', label: '高位龙头 (≥3板)', count: counts.high },
   ];
 
   const hasActiveFilters = Boolean(sectorFilter || tierFilter || view !== 'all');
@@ -250,11 +245,11 @@ export const LeadersSection: React.FC<LeadersSectionProps> = ({
         <button
           type="button"
           className="metric-item metric-link"
-          onClick={() => setView('direct')}
+          onClick={() => setView('all')}
           title="仅查看报告点名龙头"
         >
           <span className="metric-label">报告点名龙头</span>
-          <span className="metric-val mono">{counts.direct}</span>
+          <span className="metric-val mono">{counts.all}</span>
           <span className="metric-muted">只</span>
         </button>
 
@@ -276,12 +271,12 @@ export const LeadersSection: React.FC<LeadersSectionProps> = ({
         <button
           type="button"
           className="metric-item metric-link"
-          onClick={() => setView('boards')}
-          title="查看全部连板梯队 (≥2板)"
+          onClick={() => setView('latest')}
+          title="最新涨停日仍在涨停的龙头"
         >
           <span className="tag-dot" style={{ background: 'var(--tag-amber-dot)' }} />
-          <span className="metric-label">连板梯队 (≥2板)</span>
-          <span className="metric-val mono">{counts.boards}</span>
+          <span className="metric-label">最新涨停日在板</span>
+          <span className="metric-val mono">{counts.latest}</span>
         </button>
 
         <span className="metric-divider" />
@@ -301,7 +296,7 @@ export const LeadersSection: React.FC<LeadersSectionProps> = ({
             分板块龙头梯队与点名总览
           </h2>
           <span className="section-subtitle">
-            来源：LLM 评估报告板块 `leaders_or_catalyst` 点名 + 本地连板梯队（未入围高动量榜的提及股提供雪球直达）
+            来源：LLM 评估报告板块 `leaders_or_catalyst` 点名的龙头（未入围高动量榜的提及股提供雪球直达）
           </span>
         </div>
 
@@ -426,7 +421,7 @@ export const LeadersSection: React.FC<LeadersSectionProps> = ({
         <div className="section-heading">
           <h2 className="section-title">
             <Crown size={15} />
-            入围龙头与连板梯队明细
+            报告点名龙头明细
           </h2>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
             {isWide && activePick && detailCollapsed && (
@@ -557,7 +552,7 @@ export const LeadersSection: React.FC<LeadersSectionProps> = ({
                   {filteredPicks.length === 0 ? (
                     <tr>
                       <td colSpan={15} style={{ textAlign: 'center', padding: '28px 12px', color: 'var(--text-muted)' }}>
-                        没有符合当前筛选条件的龙头或连板标的
+                        没有符合当前筛选条件的龙头标的
                       </td>
                     </tr>
                   ) : (

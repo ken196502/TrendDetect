@@ -20,7 +20,11 @@ export function formatPct(val: number, digits = 1): string {
 }
 
 export function isLeaderPick(pick: WeeklyPick): boolean {
-  return Boolean(pick.matchedSector?.isDirectLeader || pick.tags.includes('报告点名龙头'));
+  // 龙头须被报告点名，且连板回溯窗口内曾进入连板梯队（ladderMaxBoard >= 2）
+  return (
+    Math.max(pick.maxBoardCount, pick.ladderMaxBoard ?? 0) >= 2 &&
+    Boolean(pick.matchedSector?.isDirectLeader || pick.tags.includes('报告点名龙头'))
+  );
 }
 
 export function getSectorTier(sectorName: string, conclusion: Conclusion): Tier {

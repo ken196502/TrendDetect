@@ -118,6 +118,8 @@ export interface WeeklyPick {
   klines?: PickKLines;
   limitUpCount: number;
   maxBoardCount: number;
+  /** 连板回溯窗口内最高连板数（龙头判定依据，旧数据可能缺失） */
+  ladderMaxBoard?: number;
   latestLimitUpDate: string;
   latestBoards: string;
   latestReason: string;

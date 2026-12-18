@@ -26,6 +26,7 @@ import {
   getSectorTier,
   getTierTagClass,
   getXueqiuStockUrl,
+  isLeaderPick,
 } from '../utils/format';
 import { useIsWideScreen } from '../utils/useMediaQuery';
 import { CitationText } from './CitationText';
@@ -375,7 +376,7 @@ export const SectorDetailPage: React.FC<SectorDetailPageProps> = ({
                     </tr>
                   ) : (
                     sectorPicks.map((p) => {
-                      const isLeader = p.matchedSector?.isDirectLeader || p.tags.includes('报告点名龙头');
+                      const isLeader = isLeaderPick(p);
                       const isSelected = isWide && !detailCollapsed && activePick?.code === p.code;
                       return (
                         <tr

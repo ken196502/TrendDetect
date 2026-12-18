@@ -254,11 +254,18 @@ try {
 
   // 合并 SQLite 涨停全量股票与龙虎榜股票的「简称 → 代码」字典，确保报告点名龙头均能生成雪球链接
   const extraNameCodeMap = new Map<string, string>(lhbData.nameCodeMap);
+  // 连板回溯窗口（report-days）内每只股票的最高连板数，用于判定龙头「曾进入连板梯队」
+  const ladderMaxBoardByCode = new Map<string, number>();
   if (await fileExists(dbPath)) {
     try {
       const dbRows = readAllLimitUpRows(dbPath, Math.max(reportDays, 30));
+      const ladderDates = [...new Set(dbRows.map((r) => r.date))].sort().reverse().slice(0, reportDays);
+      const ladderDateSet = new Set(ladderDates);
       for (const row of dbRows) {
         if (row.name && row.code) extraNameCodeMap.set(row.name, row.code);
+        if (row.code && ladderDateSet.has(row.date)) {
+          ladderMaxBoardByCode.set(row.code, Math.max(ladderMaxBoardByCode.get(row.code) ?? 0, row.boardCount));
+        }
       }
     } catch {
       // 忽略本地库读取异常，回退龙虎榜与动量字典
@@ -278,6 +285,7 @@ try {
     },
     lhbData.byStock,
     extraNameCodeMap,
+    ladderMaxBoardByCode,
   );
 
   await mkdir(path.dirname(outCsvPath), { recursive: true });

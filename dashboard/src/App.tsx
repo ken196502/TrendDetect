@@ -223,7 +223,7 @@ export const App: React.FC = () => {
 
   const activeSection = getActivePrimarySection(route);
   const isDetailRoute = route.kind === 'sector' || route.kind === 'stock';
-  const leaderCount = data.picks.filter((p) => isLeaderPick(p) || p.maxBoardCount >= 2).length;
+  const leaderCount = data.picks.filter(isLeaderPick).length;
 
   // Compute fallback parent route & hierarchical breadcrumbs
   const currentStock =
@@ -546,7 +546,7 @@ export const App: React.FC = () => {
               {route.kind === 'leaders' && (
                 <span className="tag tag-blue mono" style={{ fontSize: 11 }}>
                   <Crown size={10} />
-                  龙头与连板 {leaderCount} 只
+                  报告点名龙头 {leaderCount} 只
                 </span>
               )}
             </div>

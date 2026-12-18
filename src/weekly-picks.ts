@@ -59,6 +59,8 @@ export interface WeeklyPickItem {
   klines?: PickKLines;
   limitUpCount: number;
   maxBoardCount: number;
+  /** 连板回溯窗口内最高连板数（龙头判定依据，>= maxBoardCount；旧榜单缺失） */
+  ladderMaxBoard?: number;
   latestLimitUpDate: string;
   latestBoards: string;
   latestReason: string;
@@ -345,6 +347,7 @@ function matchStockToReport(
   record: StockMomentumRecord,
   matchers: SectorMatcher[],
   conclusion: EvaluationReport["conclusion"],
+  ladderMaxBoard: number,
 ): {
   newsScore: number;
   best: MatchedSectorInfo | null;
@@ -380,8 +383,11 @@ function matchStockToReport(
   const hits: { info: MatchedSectorInfo; score: number; directHits: number; inReason: boolean }[] = [];
 
   for (const m of matchers) {
+    // 龙头须同时满足：报告点名 + 连板回溯窗口内曾进入连板梯队（ladderMaxBoard >= 2），排除从未连板的抱团池/催化提及股
     const isDirectLeader = Boolean(
-      stockName.length >= 2 && m.sector.leaders_or_catalyst.includes(stockName),
+      stockName.length >= 2 &&
+        ladderMaxBoard >= 2 &&
+        m.sector.leaders_or_catalyst.includes(stockName),
     );
     const matchedKeywords = new Set<string>();
     let directHits = 0;
@@ -667,6 +673,8 @@ export function buildWeeklyPicks(
   opts: WeeklyPicksOptions = {},
   lhbByStock?: Map<string, StockLhbControl>,
   extraNameCodeMap?: Map<string, string>,
+  /** 代码 → 连板回溯窗口（report-days）内最高连板数，用于判定「曾进入连板梯队」；缺失时回退候选池 maxBoardCount */
+  ladderMaxBoardByCode?: Map<string, number>,
 ): WeeklyPicksReport {
   const direction = opts.direction ?? "bull";
   const onlyMatched = opts.onlyMatched ?? false;
@@ -723,7 +731,8 @@ export function buildWeeklyPicks(
     const edgePct = edgePctFn(bullBearEdge);
     const momentumScore = round1(0.7 * bullPct + 0.3 * edgePct);
 
-    const match = matchStockToReport(r, matchers, evaluation.conclusion);
+    const ladderMaxBoard = Math.max(r.stock.maxBoardCount, ladderMaxBoardByCode?.get(r.stock.code) ?? 0);
+    const match = matchStockToReport(r, matchers, evaluation.conclusion, ladderMaxBoard);
     if (match.best) matchedCount += 1;
     if (match.tier === "主攻") focusMatchedCount += 1;
     else if (match.tier === "观察") watchMatchedCount += 1;
@@ -754,7 +763,7 @@ export function buildWeeklyPicks(
     else if (match.tier === "规避") tags.push("防退潮规避");
     if (match.hasAvoidReason && match.tier !== "规避") tags.push("含规避题材");
     if (match.best?.isDirectLeader) {
-      tags.push(r.stock.maxBoardCount >= 3 ? "高位龙头(防分歧)" : "报告点名龙头");
+      tags.push(ladderMaxBoard >= 3 ? "高位龙头(防分歧)" : "报告点名龙头");
     }
     if (lhbControl) {
       if (lhbControl.controlLevel === "强控盘") tags.push("龙虎榜强控盘");
@@ -791,6 +800,7 @@ export function buildWeeklyPicks(
       },
       limitUpCount: r.stock.limitUpCount,
       maxBoardCount: r.stock.maxBoardCount,
+      ladderMaxBoard,
       latestLimitUpDate: r.stock.latestLimitUpDate,
       latestBoards: r.stock.latestBoards,
       latestReason: r.stock.latestReason,

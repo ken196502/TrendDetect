@@ -25,6 +25,7 @@ import {
   getSectorMaxScore,
   getTierTagClass,
   getXueqiuStockUrl,
+  isLeaderPick,
 } from '../utils/format';
 import { CitationText } from './CitationText';
 
@@ -220,7 +221,7 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
   const [klinePeriod, setKlinePeriod] = React.useState<KlinePeriod>('day');
   const isSidebar = mode === 'sidebar';
 
-  const isLeader = pick.matchedSector?.isDirectLeader || pick.tags.includes('报告点名龙头');
+  const isLeader = isLeaderPick(pick);
   const conceptList = pick.latestSectors
     ? pick.latestSectors
         .split(/[、,，/]/)

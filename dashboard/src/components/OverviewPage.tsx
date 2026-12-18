@@ -24,6 +24,7 @@ import {
   getSignalTagClass,
   getTierTagClass,
   getXueqiuStockUrl,
+  isLeaderPick,
 } from '../utils/format';
 import { CitationText } from './CitationText';
 import { MiniKline } from './MiniKline';
@@ -380,7 +381,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ data, onNavigate }) 
             </thead>
             <tbody>
               {topPicks.map((p) => {
-                const isLeader = p.matchedSector?.isDirectLeader || p.tags.includes('报告点名龙头');
+                const isLeader = isLeaderPick(p);
                 return (
                   <tr
                     key={p.code}
