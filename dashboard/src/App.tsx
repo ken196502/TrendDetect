@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Clock,
   Compass,
+  Crown,
   Database,
   Download,
   Flame,
@@ -20,7 +21,7 @@ import {
 } from 'lucide-react';
 import type { WeeklyPick, WeeklyPicksData } from './types';
 import { csvDownloadUrl, fetchWeeklyPicks } from './utils/dataSource';
-import { formatDateTime, getSectorMaxScore, getSectorTier } from './utils/format';
+import { formatDateTime, getSectorMaxScore, getSectorTier, isLeaderPick } from './utils/format';
 import {
   getActivePrimarySection,
   useAppRouter,
@@ -30,6 +31,7 @@ import {
 } from './utils/router';
 import { OverviewPage } from './components/OverviewPage';
 import { RotationSection } from './components/RotationSection';
+import { LeadersSection } from './components/LeadersSection';
 import { AnalysisSection } from './components/AnalysisSection';
 import { PicksTableSection } from './components/PicksTableSection';
 import { ReferencesSection } from './components/ReferencesSection';
@@ -45,6 +47,7 @@ interface BreadcrumbItem {
 const NAV_ITEMS: { key: PrimarySection; label: string; icon: React.ReactNode }[] = [
   { key: 'overview', label: '总览首页', icon: <LayoutDashboard size={14} /> },
   { key: 'rotation', label: '板块轮动', icon: <Layers size={14} /> },
+  { key: 'leaders', label: '龙头一览', icon: <Crown size={14} /> },
   { key: 'analysis', label: '宏观与策略', icon: <Compass size={14} /> },
   { key: 'picks', label: '下周潜力榜单', icon: <Database size={14} /> },
   { key: 'references', label: '参考信源', icon: <BookOpen size={14} /> },
@@ -161,6 +164,13 @@ export const App: React.FC = () => {
     [navigateAndCloseMobile],
   );
 
+  const handleOpenStockFromLeaders = React.useCallback(
+    (pick: WeeklyPick) => {
+      navigateAndCloseMobile({ kind: 'stock', code: pick.code, from: 'leaders' });
+    },
+    [navigateAndCloseMobile],
+  );
+
   const handleFilterUnmatched = React.useCallback(
     (date?: string) => {
       navigateAndCloseMobile({ kind: 'picks', sector: '__unmatched__', date });
@@ -213,6 +223,7 @@ export const App: React.FC = () => {
 
   const activeSection = getActivePrimarySection(route);
   const isDetailRoute = route.kind === 'sector' || route.kind === 'stock';
+  const leaderCount = data.picks.filter((p) => isLeaderPick(p) || p.maxBoardCount >= 2).length;
 
   // Compute fallback parent route & hierarchical breadcrumbs
   const currentStock =
@@ -225,6 +236,7 @@ export const App: React.FC = () => {
         return { kind: 'sector', sector: route.from.slice('sector:'.length) };
       }
       if (route.from === 'overview') return { kind: 'overview' };
+      if (route.from === 'leaders') return { kind: 'leaders' };
       if (route.from === 'analysis') return { kind: 'analysis' };
       return { kind: 'picks' };
     }
@@ -239,6 +251,11 @@ export const App: React.FC = () => {
         return [
           { label: '总览', route: { kind: 'overview' } },
           { label: '板块轮动', icon: <Layers size={14} strokeWidth={2.2} /> },
+        ];
+      case 'leaders':
+        return [
+          { label: '总览', route: { kind: 'overview' } },
+          { label: '龙头一览', icon: <Crown size={14} strokeWidth={2.2} /> },
         ];
       case 'analysis':
         return [
@@ -269,6 +286,13 @@ export const App: React.FC = () => {
             { label: '总览', route: { kind: 'overview' } },
             { label: '板块轮动', route: { kind: 'rotation' } },
             { label: secName, route: { kind: 'sector', sector: secName } },
+            { label: stockLabel },
+          ];
+        }
+        if (route.from === 'leaders') {
+          return [
+            { label: '总览', route: { kind: 'overview' } },
+            { label: '龙头一览', route: { kind: 'leaders' } },
             { label: stockLabel },
           ];
         }
@@ -352,6 +376,9 @@ export const App: React.FC = () => {
                 {item.key === 'rotation' && (
                   <span className="nav-item-count">{data.sectors.length}</span>
                 )}
+                {item.key === 'leaders' && (
+                  <span className="nav-item-count">{leaderCount}</span>
+                )}
                 {item.key === 'references' && (
                   <span className="nav-item-count">{data.references.length}</span>
                 )}
@@ -406,25 +433,6 @@ export const App: React.FC = () => {
               </button>
             );
           })}
-        </div>
-
-        <div className="sidebar-meta">
-          <div className="sidebar-meta-row">
-            <span>数据源</span>
-            <span className="mono">weekly-picks.json</span>
-          </div>
-          <div className="sidebar-meta-row">
-            <span>CSV 行数</span>
-            <span className="mono">{data._meta?.csvRowCount ?? data.stats.outputCount}</span>
-          </div>
-          <div className="sidebar-meta-row">
-            <span>权重</span>
-            <span className="mono">
-              {Math.round(data.params.momentumWeight * 100)}/
-              {Math.round(data.params.newsWeight * 100)}/
-              {Math.round(data.params.activityWeight * 100)}
-            </span>
-          </div>
         </div>
       </aside>
 
@@ -535,6 +543,12 @@ export const App: React.FC = () => {
                   主攻 {data.stats.focusMatchedCount} / 观察 {data.stats.watchMatchedCount} / 规避 {data.stats.avoidMatchedCount}
                 </span>
               )}
+              {route.kind === 'leaders' && (
+                <span className="tag tag-blue mono" style={{ fontSize: 11 }}>
+                  <Crown size={10} />
+                  龙头与连板 {leaderCount} 只
+                </span>
+              )}
             </div>
 
             {/* Desktop actions */}
@@ -605,6 +619,9 @@ export const App: React.FC = () => {
                         {item.key === 'rotation' && (
                           <span className="nav-item-count">{data.sectors.length}</span>
                         )}
+                        {item.key === 'leaders' && (
+                          <span className="nav-item-count">{leaderCount}</span>
+                        )}
                         {item.key === 'references' && (
                           <span className="nav-item-count">{data.references.length}</span>
                         )}
@@ -674,7 +691,7 @@ export const App: React.FC = () => {
           )}
         </header>
 
-        <main className={`content-container ${route.kind === 'picks' || route.kind === 'sector' ? 'wide-container' : ''}`}>
+        <main className="content-container">
           {route.kind === 'overview' && (
             <OverviewPage data={data} onNavigate={navigateAndCloseMobile} />
           )}
@@ -685,6 +702,14 @@ export const App: React.FC = () => {
               onOpenSector={handleOpenSector}
               onOpenStock={handleOpenStockByCode}
               onFilterUnmatched={handleFilterUnmatched}
+            />
+          )}
+
+          {route.kind === 'leaders' && (
+            <LeadersSection
+              data={data}
+              onSelectPick={handleOpenStockFromLeaders}
+              onOpenSector={handleOpenSector}
             />
           )}
 

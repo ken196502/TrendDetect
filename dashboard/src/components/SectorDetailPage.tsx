@@ -444,7 +444,7 @@ export const SectorDetailPage: React.FC<SectorDetailPageProps> = ({
                           </td>
                           <td className="text-right mono">{p.activityScore.toFixed(0)}</td>
                           <td>
-                            <MiniKline bars={p.klines?.day} label="日" />
+                            <MiniKline bars={p.klines?.day} label="日" count={10} />
                           </td>
                           <td>
                             {p.lhbControl ? (

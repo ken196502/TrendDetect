@@ -19,6 +19,10 @@ export function formatPct(val: number, digits = 1): string {
   return `${sign}${num.toFixed(digits)}%`;
 }
 
+export function isLeaderPick(pick: WeeklyPick): boolean {
+  return Boolean(pick.matchedSector?.isDirectLeader || pick.tags.includes('报告点名龙头'));
+}
+
 export function getSectorTier(sectorName: string, conclusion: Conclusion): Tier {
   if (conclusion.focus_sectors.includes(sectorName)) return '主攻';
   if (conclusion.watch_sectors.includes(sectorName)) return '观察';
@@ -127,7 +131,7 @@ export const DIMENSION_LABELS: Record<DimensionKey, string> = {
   industry_outlook: '行业前景',
   theme_grandeur: '题材宏大度',
   substitution_prospect: '替代前景',
-  capital_control: '资金掌控',
+  capital_control: '梯队接力度',
   main_force_control: '主力控盘度',
 };
 

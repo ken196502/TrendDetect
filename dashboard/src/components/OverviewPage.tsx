@@ -438,7 +438,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ data, onNavigate }) 
                       </div>
                     </td>
                     <td>
-                      <MiniKline bars={p.klines?.day} label="日" />
+                      <MiniKline bars={p.klines?.day} label="日" count={10} />
                     </td>
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>

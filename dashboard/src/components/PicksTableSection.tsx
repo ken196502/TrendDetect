@@ -563,7 +563,7 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
                     <td className="text-right mono">{p.newsScore.toFixed(0)}</td>
                     <td className="text-right mono">{p.activityScore.toFixed(0)}</td>
                     <td>
-                      <MiniKline bars={p.klines?.day} label="日" />
+                      <MiniKline bars={p.klines?.day} label="日" count={10} />
                     </td>
                     <td>
                       <MiniKline bars={p.klines?.week} label="周" />

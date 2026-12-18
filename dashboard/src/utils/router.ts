@@ -1,12 +1,13 @@
 import React from 'react';
 
-export type PrimarySection = 'overview' | 'rotation' | 'analysis' | 'picks' | 'references';
+export type PrimarySection = 'overview' | 'rotation' | 'leaders' | 'analysis' | 'picks' | 'references';
 
 export type PicksViewKey = 'all' | 'focus' | 'leaders' | 'watch' | 'avoid' | 'unmatched';
 
 export type AppRoute =
   | { kind: 'overview' }
   | { kind: 'rotation' }
+  | { kind: 'leaders' }
   | { kind: 'analysis' }
   | { kind: 'picks'; sector?: string; date?: string; view?: PicksViewKey }
   | { kind: 'references' }
@@ -36,6 +37,10 @@ export function parseHash(rawHash: string): AppRoute {
 
   if (pathPart === '/rotation') {
     return { kind: 'rotation' };
+  }
+
+  if (pathPart === '/leaders') {
+    return { kind: 'leaders' };
   }
 
   if (pathPart === '/analysis') {
@@ -81,6 +86,8 @@ export function buildHash(route: AppRoute): string {
       return '#/overview';
     case 'rotation':
       return '#/rotation';
+    case 'leaders':
+      return '#/leaders';
     case 'analysis':
       return '#/analysis';
     case 'references':
@@ -121,12 +128,23 @@ export function getActivePrimarySection(route: AppRoute): PrimarySection {
     case 'rotation':
     case 'sector':
       return 'rotation';
+    case 'leaders':
+      return 'leaders';
     case 'analysis':
       return 'analysis';
     case 'picks':
     case 'stock':
       if (route.kind === 'stock' && route.from?.startsWith('sector:')) {
         return 'rotation';
+      }
+      if (route.kind === 'stock' && route.from === 'leaders') {
+        return 'leaders';
+      }
+      if (route.kind === 'stock' && route.from === 'analysis') {
+        return 'analysis';
+      }
+      if (route.kind === 'stock' && route.from === 'overview') {
+        return 'overview';
       }
       return 'picks';
     case 'references':

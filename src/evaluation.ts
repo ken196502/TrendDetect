@@ -93,7 +93,7 @@ export const DIMENSION_LABELS: Record<keyof SectorScores, string> = {
   industry_outlook: "产业朝阳度",
   theme_grandeur: "题材宏大度",
   substitution_prospect: "题材替代前景",
-  capital_control: "主力控制度",
+  capital_control: "梯队接力度",
   main_force_control: "主力控盘度",
 };
 

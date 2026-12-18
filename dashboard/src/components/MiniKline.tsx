@@ -4,9 +4,10 @@ import type { PickKLine } from '../types';
 interface MiniKlineProps {
   bars: PickKLine[] | undefined;
   label: string;
+  count?: number;
 }
 
-const WIDTH = 70;
+const WIDTH = 35;
 const HEIGHT = 36;
 const PAD = 2;
 
@@ -21,11 +22,13 @@ function barTitle(bar: PickKLine): string {
 }
 
 /** 近端 K 线缩略图。A 股配色：收盘 >= 开盘为红，否则为绿。 */
-export const MiniKline: React.FC<MiniKlineProps> = ({ bars, label }) => {
-  const recent = (bars ?? []).slice(-5);
+export const MiniKline: React.FC<MiniKlineProps> = ({ bars, label, count = 5 }) => {
+  const recent = (bars ?? []).slice(-count);
   if (recent.length === 0) {
     return <span className="kline-empty">—</span>;
   }
+
+  const width = recent.length > 5 ? Math.max(WIDTH, Math.round(recent.length * 5)) : WIDTH;
 
   let min = Infinity;
   let max = -Infinity;
@@ -42,15 +45,15 @@ export const MiniKline: React.FC<MiniKlineProps> = ({ bars, label }) => {
     return HEIGHT - PAD - t * (HEIGHT - PAD * 2);
   };
 
-  const slot = WIDTH / recent.length;
-  const bodyW = Math.max(3, slot - 3.2);
+  const slot = width / recent.length;
+  const bodyW = Math.min(5.5, Math.max(2, slot * 0.72));
 
   return (
     <svg
       className="mini-kline"
-      width={WIDTH}
+      width={width}
       height={HEIGHT}
-      viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+      viewBox={`0 0 ${width} ${HEIGHT}`}
       role="img"
       aria-label={`${label}近${recent.length}根K线`}
     >
