@@ -38,6 +38,7 @@ export interface GlobalMarket {
   summary: string;
   assets: GlobalAsset[];
   a_share_cycle: string;
+  short_term_sentiment?: string;
   a_share_impact: string;
 }
 

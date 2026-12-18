@@ -161,6 +161,20 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ data, onNavigate }) 
               <div>
                 <CitationText text={conclusion.summary} references={references} />
               </div>
+              {globalMarket.short_term_sentiment && (
+                <div
+                  style={{
+                    marginTop: 6,
+                    paddingTop: 6,
+                    borderTop: '1px solid var(--border)',
+                    fontSize: 12,
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <strong style={{ color: 'var(--text-primary)' }}>短线情绪：</strong>
+                  <CitationText text={globalMarket.short_term_sentiment} references={references} />
+                </div>
+              )}
             </div>
           </div>
 

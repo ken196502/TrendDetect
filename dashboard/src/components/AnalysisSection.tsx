@@ -100,6 +100,20 @@ export const AnalysisSection: React.FC<AnalysisSectionProps> = ({ data, onSelect
             <div style={{ fontSize: 12.5, color: 'var(--text-primary)', lineHeight: 1.6 }}>
               <CitationText text={globalMarket.summary} references={references} />
             </div>
+            {globalMarket.short_term_sentiment && (
+              <div
+                style={{
+                  borderTop: '1px solid var(--border)',
+                  paddingTop: 8,
+                  fontSize: 12,
+                  color: 'var(--text-secondary)',
+                  lineHeight: 1.6,
+                }}
+              >
+                <strong style={{ color: 'var(--text-primary)' }}>A股短线情绪（昨日涨停表现）：</strong>
+                <CitationText text={globalMarket.short_term_sentiment} references={references} />
+              </div>
+            )}
             <div
               style={{
                 borderTop: '1px solid var(--border)',

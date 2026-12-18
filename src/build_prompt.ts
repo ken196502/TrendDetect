@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Citation } from "./citations.ts";
+import { fetchAshareShortTermSentiment } from "./ashare-sentiment.ts";
 import type { GlobalMarketAnalysis } from "./evaluation.ts";
 import {
   EASTMONEY_LHB_PAGE_URL,
@@ -606,10 +607,27 @@ export async function buildTwoStagePrompts(
   const { summaryDays = 30, detailDays = 5, dbPath = DB_PATH, now = new Date() } = opts;
   const nowStr = now.toISOString().replace("T", " ").slice(0, 16);
 
-  const [globalTrends, btcTrend, ashareStyle, macroNews, policyNews, btcNews, techNews, lhbRecords] = await Promise.all([
+  let limitUpRows: LimitUpRow[];
+  let limitUp: CompressedLimitUpData;
+  if (dbPath && fs.existsSync(dbPath)) {
+    limitUpRows = readAllLimitUpRows(dbPath, Math.max(summaryDays, 15));
+    limitUp = compressLimitUpData(limitUpRows, true, summaryDays, detailDays);
+  } else {
+    limitUpRows = csvToLimitUpRows(csvPath);
+    limitUp = compressLimitUpData(limitUpRows, false, summaryDays, detailDays);
+  }
+  const knownTradingDates = Array.from(new Set(limitUpRows.map((r) => r.date))).sort((a, b) =>
+    b.localeCompare(a),
+  );
+
+  const [globalTrends, btcTrend, ashareStyle, ashareSentiment, macroNews, policyNews, btcNews, techNews, lhbRecords] = await Promise.all([
     safeSection("全球核心资产多周期走势", fetchGlobalMacroTrends()),
     safeSection("BTC多周期走势", fetchBtcTrend()),
     safeSection("A股风格指数多周期走势", fetchAshareStyleTrends()),
+    safeSection(
+      "A股短线情绪与昨日涨停表现",
+      fetchAshareShortTermSentiment(knownTradingDates, 5).then((res) => res.items),
+    ),
     safeSection("全球宏观快讯", fetchEastmoneyNews(102, "东方财富", MACRO_KEYWORDS, 20)),
     safeSection("A股政策快讯", fetchEastmoneyNews(101, "东方财富", null, 20)),
     safeSection("BTC快讯", fetchRssNews("https://www.panewslab.com/rss.xml", "PANews", BTC_KEYWORDS, 10)),
@@ -620,19 +638,9 @@ export async function buildTwoStagePrompts(
     }),
   ]);
 
-  let limitUpRows: LimitUpRow[];
-  let limitUp: CompressedLimitUpData;
-  if (dbPath && fs.existsSync(dbPath)) {
-    limitUpRows = readAllLimitUpRows(dbPath, Math.max(summaryDays, 15));
-    limitUp = compressLimitUpData(limitUpRows, true, summaryDays, detailDays);
-  } else {
-    limitUpRows = csvToLimitUpRows(csvPath);
-    limitUp = compressLimitUpData(limitUpRows, false, summaryDays, detailDays);
-  }
-
   const lhbItems = buildLhbSourceItems(lhbRecords, limitUpRows);
 
-  // 统一分配全局 [1..N] 引用编号，先分配宏观素材再分配板块素材
+  // 统一分配全局 [1..N] 引用编号，先分配宏观与短线情绪素材再分配板块素材
   const citations: Citation[] = [];
   const macroSectionText = formatSectionsWithCitations(
     [
@@ -640,6 +648,7 @@ export async function buildTwoStagePrompts(
       { heading: "二、A股核心与风格指数多周期走势（量能 / 红利 / 科技 / 小微盘）", items: ashareStyle },
       { heading: "三、全球宏观与避险（美债 / 黄金 / 纳指）", items: macroNews },
       { heading: "四、加密流动性快讯（BTC）", items: btcNews },
+      { heading: "五、A股短线情绪与昨日涨停表现（BK0815/BK0816 及近5日溢价率/红盘率/大面率/晋级率/封板率）", items: ashareSentiment },
     ],
     citations,
   );
@@ -660,7 +669,8 @@ export async function buildTwoStagePrompts(
 - **禁止被单日/隔夜涨跌带偏**：中期多头趋势（20日/60日上行且站稳MA60）中的单日回踩，应定性为偏牛格局下的短期回调而非熊市；反之，空头趋势（破MA20/MA60且20日/60日下行）中的单日反弹，应定性为偏熊格局下的超跌反弹，不得误判为牛市反转。
 - 重点交叉验证跨资产中期信号：美股三大指数与 BTC 的中期趋势共振度、美债10Y收益率与美元指数的 20/60 日方向（流动性收紧 vs 宽松）、黄金/原油的避险与通胀趋势，以及离岸人民币中期方向对 A 股外资偏好的影响。
 
-【A股运行模式识别要求（主线扩散 vs 无主线抱团）】
+【A股短线情绪与运行模式识别要求（昨日涨停表现 + 主线扩散 vs 无主线抱团）】
+- **必须结合第五部分【A股短线情绪与昨日涨停表现】**：分析昨日涨停指数(BK0815)/昨日连板指数(BK0816)与近5日昨日涨停今日均涨跌幅（溢价率）、红盘率（胜率）、大面率（≤-5%占比）、昨日连板溢价、连板晋级率、今日封板率/炸板率及跌停家数变化，明确判断短线赚钱效应是在**扩张、修复回暖、分歧承压还是退潮冰点**，以及接力容错率高低。
 - 结合近${summaryDays}日全涨停家数、连板家数、高度板、主线集中度（≥40%主线清晰 / 25%-39%轮动偏散 / <25%无主线）、断板反包占比、高标板块助攻数，以及【A股风格指数多周期走势】（沪深300/中证红利 vs 科创50/中证2000/北证50/微盘股的当日与近5/20/60日强弱分化），明确区分当前是**主线扩散模式**还是**无主线/弱主线抱团模式**（情绪/辨识度抱团、防御/红利风格抱团或电风扇轮动）。
 
 【JSON 输出格式（字段名与枚举值必须严格匹配）】
@@ -678,19 +688,20 @@ export async function buildTwoStagePrompts(
       }
     ],
     "a_share_cycle": "冰点 | 启动 | 发酵 | 高潮 | 退潮 | 混沌（六选一）",
+    "short_term_sentiment": "2-3句A股短线情绪研判：结合BK0815/BK0816与近5日昨日涨停溢价率、红盘率、大面率、连板晋级率、封板率及跌停数演变，定性当前赚钱/亏钱效应与短线接力容错率",
     "a_share_impact": "结合A股风格指数多周期走势（当日及近5/20/60日分化）与近${summaryDays}日全涨停/连板高度/主线集中度/断板反包特征（连板数据），说明外部环境传导及当前运行模式（主线扩散 vs 无主线抱团）"
   }
 }
 
 【引用标注要求】
 素材前的 [编号] 是引用编号。凡是 JSON 字符串值中的结论、事实或数据来自某条素材，就在对应句子句末用 [编号] 角标标注出处，例如（[3]）或（[3][7]）。一条素材被多处引用时可重复使用同一编号。不得编造未出现过的编号。
-字符串值里不要出现任何其他形式的方括号：第五部分【A股连板情绪周期概览】是本地统计口径、不需要引用编号，涉及它的表述直接写"（连板数据）"即可，不要写成方括号。
+字符串值里不要出现任何其他形式的方括号：第六部分【A股连板情绪周期概览】是本地统计口径、不需要引用编号，涉及它的表述直接写"（连板数据）"即可，不要写成方括号。
 不要输出参考资料列表、链接或引用说明。
 
 ${macroSectionText}
 
 ========================================
-五、A股连板情绪周期与主线集中度概览（压缩版）
+六、A股连板情绪周期与主线集中度概览（压缩版）
 ========================================
 ${limitUp.summary}
 `;

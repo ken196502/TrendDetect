@@ -36,6 +36,8 @@ export interface GlobalMarketAnalysis {
   summary: string;
   assets: AssetSnapshot[];
   a_share_cycle: AShareCycle;
+  /** 第一阶段结合「昨日涨停表现 / 封板率 / 晋级率 / 跌停数」得出的 A 股短线情绪研判 */
+  short_term_sentiment?: string;
   a_share_impact: string;
 }
 
@@ -210,12 +212,18 @@ function parseGlobalMarketObj(gmRaw: Record<string, unknown>): GlobalMarketAnaly
     };
   });
 
+  const shortTermSentiment =
+    typeof gmRaw.short_term_sentiment === "string" && gmRaw.short_term_sentiment.trim() !== ""
+      ? gmRaw.short_term_sentiment.trim()
+      : undefined;
+
   return {
     regime: assertEnum(gmRaw.regime, REGIME_VALUES, "global_market.regime"),
     risk_appetite: assertEnum(gmRaw.risk_appetite, RISK_APPETITE_VALUES, "global_market.risk_appetite"),
     summary: assertNonEmptyString(gmRaw.summary, "global_market.summary"),
     assets,
     a_share_cycle: assertEnum(gmRaw.a_share_cycle, CYCLE_VALUES, "global_market.a_share_cycle"),
+    ...(shortTermSentiment ? { short_term_sentiment: shortTermSentiment } : {}),
     a_share_impact: assertNonEmptyString(gmRaw.a_share_impact, "global_market.a_share_impact"),
   };
 }
