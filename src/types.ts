@@ -65,4 +65,6 @@ export interface LimitUpRow {
   sealBucket: string;
   reason: string;
   sectors: string;
+  /** 同花顺 block_top 返回的个股异动介绍说明（非热门板块涨停股为空） */
+  reasonInfo?: string;
 }

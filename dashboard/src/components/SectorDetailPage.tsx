@@ -1,8 +1,11 @@
 import React from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
+  ArrowUpDown,
   ChevronLeft,
   ChevronRight,
   Database,
@@ -33,6 +36,15 @@ import { CitationText } from './CitationText';
 import { MiniKline } from './MiniKline';
 import { StockDetailPanel } from './StockDetailPanel';
 
+type SortKey =
+  | 'rank'
+  | 'finalScore'
+  | 'momentumScore'
+  | 'activityScore'
+  | 'lhbControlScore'
+  | 'maxBoardCount'
+  | 'latestLimitUpDate';
+
 interface SectorDetailPageProps {
   data: WeeklyPicksData;
   sectorName: string;
@@ -51,6 +63,8 @@ export const SectorDetailPage: React.FC<SectorDetailPageProps> = ({
   const { sectors, conclusion, picks, references } = data;
   const isWide = useIsWideScreen();
   const [selectedCode, setSelectedCode] = React.useState<string | null>(null);
+  const [sortKey, setSortKey] = React.useState<SortKey>('finalScore');
+  const [sortDir, setSortDir] = React.useState<'asc' | 'desc'>('desc');
   const [detailCollapsed, setDetailCollapsed] = React.useState<boolean>(() => {
     try {
       return window.localStorage.getItem('trenddetect:detail-sidebar-collapsed') === '1';
@@ -81,9 +95,46 @@ export const SectorDetailPage: React.FC<SectorDetailPageProps> = ({
   );
 
   const sectorPicks = React.useMemo(() => {
-    if (!dateFilter) return sectorPicksAll;
-    return sectorPicksAll.filter((p) => p.latestLimitUpDate === dateFilter);
-  }, [sectorPicksAll, dateFilter]);
+    const list = dateFilter
+      ? sectorPicksAll.filter((p) => p.latestLimitUpDate === dateFilter)
+      : sectorPicksAll;
+    const dir = sortDir === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      let diff = 0;
+      if (sortKey === 'lhbControlScore') {
+        const va = a.lhbControl?.controlScore ?? -1;
+        const vb = b.lhbControl?.controlScore ?? -1;
+        diff = (va - vb) * dir;
+      } else if (sortKey === 'maxBoardCount') {
+        diff = (a.maxBoardCount - b.maxBoardCount) * dir;
+        if (diff === 0) diff = (a.limitUpCount - b.limitUpCount) * dir;
+      } else {
+        const va = a[sortKey];
+        const vb = b[sortKey];
+        if (typeof va === 'string' && typeof vb === 'string') {
+          diff = va.localeCompare(vb) * dir;
+        } else {
+          diff = ((va as number) - (vb as number)) * dir;
+        }
+      }
+      if (diff !== 0) return diff;
+      return b.finalScore - a.finalScore;
+    });
+  }, [sectorPicksAll, dateFilter, sortKey, sortDir]);
+
+  const handleSort = (key: SortKey) => {
+    if (sortKey === key) {
+      setSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'));
+    } else {
+      setSortKey(key);
+      setSortDir(key === 'rank' ? 'asc' : 'desc');
+    }
+  };
+
+  const renderSortIcon = (key: SortKey) => {
+    if (sortKey !== key) return <ArrowUpDown size={11} style={{ color: 'var(--text-muted)' }} />;
+    return sortDir === 'desc' ? <ArrowDown size={11} /> : <ArrowUp size={11} />;
+  };
 
   const dateBreakdown = React.useMemo(() => {
     const counts = new Map<string, number>();
@@ -353,16 +404,35 @@ export const SectorDetailPage: React.FC<SectorDetailPageProps> = ({
               <table className="notion-table">
                 <thead>
                   <tr>
-                    <th style={{ width: 50 }}>排名</th>
+                    <th className="sortable" onClick={() => handleSort('rank')} style={{ width: 52 }}>
+                      <span className="th-inner">排名 {renderSortIcon('rank')}</span>
+                    </th>
                     <th style={{ minWidth: 108 }}>股票</th>
-                    <th className="text-right" style={{ width: 84 }}>综合分</th>
-                    <th className="text-right" style={{ width: 60 }}>动量</th>
-                    <th className="text-right" style={{ width: 60 }}>活跃</th>
+                    <th className="sortable text-right" onClick={() => handleSort('finalScore')} style={{ width: 92 }}>
+                      <span className="th-inner">综合分 {renderSortIcon('finalScore')}</span>
+                    </th>
+                    <th className="sortable text-right" onClick={() => handleSort('momentumScore')} style={{ width: 64 }}>
+                      <span className="th-inner">动量 {renderSortIcon('momentumScore')}</span>
+                    </th>
+                    <th className="sortable text-right" onClick={() => handleSort('activityScore')} style={{ width: 64 }}>
+                      <span className="th-inner">活跃 {renderSortIcon('activityScore')}</span>
+                    </th>
                     <th style={{ width: 80 }}>日K</th>
-                    <th style={{ minWidth: 126 }}>龙虎榜控盘</th>
+                    <th
+                      className="sortable"
+                      onClick={() => handleSort('lhbControlScore')}
+                      style={{ minWidth: 132 }}
+                      title="基于东方财富龙虎榜解读列清洗评判的主力控盘度"
+                    >
+                      <span className="th-inner">龙虎榜控盘 {renderSortIcon('lhbControlScore')}</span>
+                    </th>
                     <th style={{ minWidth: 100 }}>位置 / 风险</th>
-                    <th className="text-right" style={{ width: 76 }}>板数/次</th>
-                    <th className="text-right" style={{ width: 62 }}>最近</th>
+                    <th className="sortable text-right" onClick={() => handleSort('maxBoardCount')} style={{ width: 78 }}>
+                      <span className="th-inner">板数/次 {renderSortIcon('maxBoardCount')}</span>
+                    </th>
+                    <th className="sortable text-right" onClick={() => handleSort('latestLimitUpDate')} style={{ width: 66 }}>
+                      <span className="th-inner">最近 {renderSortIcon('latestLimitUpDate')}</span>
+                    </th>
                     <th style={{ minWidth: 180 }}>涨停原因</th>
                     {!isWide && <th style={{ width: 28 }} />}
                   </tr>

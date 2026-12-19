@@ -8,7 +8,7 @@ import {
   fetchRecentLhbRecords,
   type StockLhbControl,
 } from "./eastmoney-lhb.ts";
-import { syncMissingDays } from "./jqka.ts";
+import { backfillRecentReasonInfo, syncMissingDays } from "./jqka.ts";
 import {
   loadMomentumJson,
   runMomentumScan,
@@ -256,7 +256,17 @@ try {
   const extraNameCodeMap = new Map<string, string>(lhbData.nameCodeMap);
   // 连板回溯窗口（report-days）内每只股票的最高连板数，用于判定龙头「曾进入连板梯队」
   const ladderMaxBoardByCode = new Map<string, number>();
+  // 代码 → 同花顺 block_top 最新个股介绍说明（dbRows 按 date DESC 排序，首次命中即最新）
+  const extraReasonInfoByCode = new Map<string, string>();
   if (await fileExists(dbPath)) {
+    if (!skipSync) {
+      const db = openDb(dbPath);
+      try {
+        await backfillRecentReasonInfo(db, Math.max(days, reportDays));
+      } finally {
+        db.close();
+      }
+    }
     try {
       const dbRows = readAllLimitUpRows(dbPath, Math.max(reportDays, 30));
       const ladderDates = [...new Set(dbRows.map((r) => r.date))].sort().reverse().slice(0, reportDays);
@@ -265,6 +275,10 @@ try {
         if (row.name && row.code) extraNameCodeMap.set(row.name, row.code);
         if (row.code && ladderDateSet.has(row.date)) {
           ladderMaxBoardByCode.set(row.code, Math.max(ladderMaxBoardByCode.get(row.code) ?? 0, row.boardCount));
+        }
+        const info = row.reasonInfo?.trim();
+        if (row.code && info && !extraReasonInfoByCode.has(row.code)) {
+          extraReasonInfoByCode.set(row.code, info);
         }
       }
     } catch {
@@ -286,6 +300,7 @@ try {
     lhbData.byStock,
     extraNameCodeMap,
     ladderMaxBoardByCode,
+    extraReasonInfoByCode,
   );
 
   await mkdir(path.dirname(outCsvPath), { recursive: true });

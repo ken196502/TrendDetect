@@ -124,6 +124,8 @@ export interface WeeklyPick {
   latestBoards: string;
   latestReason: string;
   latestSectors: string;
+  /** 同花顺 block_top 返回的个股介绍说明（若有） */
+  reasonInfo?: string;
   matchedSector: MatchedSectorInfo | null;
   allMatchedSectors: string[];
   tier: Tier;

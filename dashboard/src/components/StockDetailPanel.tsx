@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  FileText,
   Flame,
   Layers,
   Maximize2,
@@ -499,6 +500,38 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
     );
   };
 
+  const renderBlockTopInfoCard = () => {
+    const info = pick.reasonInfo?.trim();
+    if (!info) return null;
+    return (
+      <div
+        className={isSidebar ? 'detail-sidebar-section' : 'card'}
+        style={{ display: 'flex', flexDirection: 'column', gap: isSidebar ? 8 : 10 }}
+      >
+        <div className="section-heading">
+          <h2 className={isSidebar ? 'sidebar-sub-title' : 'section-title'}>
+            <FileText size={isSidebar ? 13 : 15} />
+            个股介绍说明
+          </h2>
+          <span className="tag tag-gray" style={{ fontSize: 10.5 }}>
+            同花顺
+          </span>
+        </div>
+        <div
+          style={{
+            fontSize: isSidebar ? 11.5 : 12.5,
+            lineHeight: 1.65,
+            color: 'var(--text-secondary)',
+            whiteSpace: 'pre-line',
+            wordBreak: 'break-word',
+          }}
+        >
+          {info}
+        </div>
+      </div>
+    );
+  };
+
   if (isSidebar) {
     return (
       <aside className="detail-sidebar" aria-label={`个股详情：${pick.name}`}>
@@ -614,40 +647,6 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
             </div>
           </div>
 
-          {/* Compact 5-metric strip */}
-          <div className="sidebar-score-grid">
-            <div className="sidebar-score-cell">
-              <span className="detail-score-label">综合</span>
-              <span className="sidebar-score-val mono">{pick.finalScore.toFixed(1)}</span>
-            </div>
-            <div className="sidebar-score-cell">
-              <span className="detail-score-label">动量</span>
-              <span
-                className="sidebar-score-val mono"
-                style={{ color: pick.momentumScore >= 80 ? 'var(--tag-green-fg)' : undefined }}
-              >
-                {pick.momentumScore.toFixed(1)}
-              </span>
-            </div>
-            <div className="sidebar-score-cell">
-              <span className="detail-score-label">资讯</span>
-              <span className="sidebar-score-val mono">{pick.newsScore.toFixed(0)}</span>
-            </div>
-            <div className="sidebar-score-cell">
-              <span className="detail-score-label">活跃</span>
-              <span className="sidebar-score-val mono">{pick.activityScore.toFixed(0)}</span>
-            </div>
-            <div className="sidebar-score-cell">
-              <span className="detail-score-label">净优势</span>
-              <span
-                className="sidebar-score-val mono"
-                style={{ color: pick.bullBearEdge >= 0.5 ? 'var(--tag-green-fg)' : undefined }}
-              >
-                {formatPct(pick.bullBearEdge, 0)}
-              </span>
-            </div>
-          </div>
-
           {(pick.riskPenalty ?? 0) > 0 && (
             <div className="callout callout-warn" style={{ padding: '6px 9px', gap: 7 }}>
               <ShieldAlert size={13} className="callout-icon" style={{ color: '#93291e' }} />
@@ -719,6 +718,7 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
           {renderLimitUpCard()}
           {renderLhbCard()}
           {renderSectorCard()}
+          {renderBlockTopInfoCard()}
         </div>
       </aside>
     );
@@ -874,6 +874,9 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
 
       {/* Matched Sector Link Card */}
       {renderSectorCard()}
+
+      {/* BlockTop Stock Intro */}
+      {renderBlockTopInfoCard()}
     </>
   );
 };

@@ -65,6 +65,8 @@ export interface WeeklyPickItem {
   latestBoards: string;
   latestReason: string;
   latestSectors: string;
+  /** 同花顺 block_top 返回的个股介绍说明（若有） */
+  reasonInfo?: string;
   matchedSector: MatchedSectorInfo | null;
   allMatchedSectors: string[];
   tier: SectorTier;
@@ -675,6 +677,8 @@ export function buildWeeklyPicks(
   extraNameCodeMap?: Map<string, string>,
   /** 代码 → 连板回溯窗口（report-days）内最高连板数，用于判定「曾进入连板梯队」；缺失时回退候选池 maxBoardCount */
   ladderMaxBoardByCode?: Map<string, number>,
+  /** 代码 → 同花顺 block_top 最新个股介绍说明（覆盖缓存 momentum.json 中缺失的场景） */
+  extraReasonInfoByCode?: Map<string, string>,
 ): WeeklyPicksReport {
   const direction = opts.direction ?? "bull";
   const onlyMatched = opts.onlyMatched ?? false;
@@ -775,6 +779,8 @@ export function buildWeeklyPicks(
     if (r.stock.maxBoardCount >= 2) tags.push(`最高${r.stock.maxBoardCount}板`);
     if (r.stock.limitUpCount >= 2) tags.push(`近2周${r.stock.limitUpCount}次涨停`);
 
+    const reasonInfo = (extraReasonInfoByCode?.get(r.stock.code) || r.stock.latestReasonInfo || "").trim();
+
     items.push({
       rank: 0,
       code: r.stock.code,
@@ -805,6 +811,7 @@ export function buildWeeklyPicks(
       latestBoards: r.stock.latestBoards,
       latestReason: r.stock.latestReason,
       latestSectors: r.stock.latestSectors,
+      ...(reasonInfo ? { reasonInfo } : {}),
       matchedSector: match.best,
       allMatchedSectors: match.allMatched,
       tier: match.tier,

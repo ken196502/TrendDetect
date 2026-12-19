@@ -1,5 +1,10 @@
 import { DatabaseSync } from "node:sqlite";
-import { getTradingDates, saveDayToDb } from "./sqlite.ts";
+import {
+  getDatesMissingReasonInfo,
+  getTradingDates,
+  saveDayToDb,
+  updateDayReasonInfo,
+} from "./sqlite.ts";
 import type { BlockResponse, LimitUpRow, PoolResponse, PoolStock } from "./types.ts";
 import { boardCount, formatShanghaiTime, sealTimeBucket } from "./time-bucket.ts";
 
@@ -76,8 +81,13 @@ export async function fetchLimitUpPool(date: string): Promise<PoolStock[]> {
   return stocks;
 }
 
-/** 板块涨停。接口固定返回热门板块，用来补所属板块。 */
-export async function fetchBlockTop(date: string): Promise<Map<string, string[]>> {
+export interface BlockTopStockInfo {
+  sectors: string[];
+  reasonInfo: string;
+}
+
+/** 板块涨停。接口固定返回热门板块，用来补所属板块与个股介绍说明（reason_info）。 */
+export async function fetchBlockTopDetails(date: string): Promise<Map<string, BlockTopStockInfo>> {
   const apiDate = date.replace(/-/g, "");
   const url = `https://data.10jqka.com.cn/dataapi/limit_up/block_top?filter=HS,GEM2STAR&date=${apiDate}`;
   const payload = await getJson(url);
@@ -88,16 +98,30 @@ export async function fetchBlockTop(date: string): Promise<Map<string, string[]>
     console.error(`[jqka] 板块涨停 status_code=${payload.status_code} msg=${payload.status_msg ?? ""} date=${date}`);
     throw new Error(`板块涨停失败 date=${date} status=${payload.status_code}`);
   }
-  const sectors = new Map<string, string[]>();
+  const details = new Map<string, BlockTopStockInfo>();
   const blocks = payload.data ?? [];
   for (const block of blocks) {
     for (const stock of block.stock_list ?? []) {
-      const names = sectors.get(stock.code) ?? [];
-      if (!names.includes(block.name)) names.push(block.name);
-      sectors.set(stock.code, names);
+      const entry = details.get(stock.code) ?? { sectors: [], reasonInfo: "" };
+      if (!entry.sectors.includes(block.name)) entry.sectors.push(block.name);
+      const info = (stock.reason_info ?? "").trim();
+      if (info && !entry.reasonInfo) {
+        entry.reasonInfo = info;
+      }
+      details.set(stock.code, entry);
     }
   }
-  console.log(`[jqka] 板块涨停 ${date} 板块=${blocks.length} 覆盖股票=${sectors.size}`);
+  console.log(`[jqka] 板块涨停 ${date} 板块=${blocks.length} 覆盖股票=${details.size}`);
+  return details;
+}
+
+/** 板块涨停。接口固定返回热门板块，用来补所属板块。 */
+export async function fetchBlockTop(date: string): Promise<Map<string, string[]>> {
+  const details = await fetchBlockTopDetails(date);
+  const sectors = new Map<string, string[]>();
+  for (const [code, info] of details.entries()) {
+    sectors.set(code, info.sectors);
+  }
   return sectors;
 }
 
@@ -121,7 +145,11 @@ export async function fetchTencentTradingDates(count: number): Promise<string[]>
   return dates;
 }
 
-function toRow(date: string, stock: PoolStock, sectors: Map<string, string[]>): LimitUpRow {
+function toRow(
+  date: string,
+  stock: PoolStock,
+  blockDetails: Map<string, BlockTopStockInfo>,
+): LimitUpRow {
   const unix = Number(stock.first_limit_up_time);
   const sealTime = Number.isFinite(unix) && unix > 0 ? formatShanghaiTime(unix) : "";
   if (!sealTime) {
@@ -132,7 +160,8 @@ function toRow(date: string, stock: PoolStock, sectors: Map<string, string[]>): 
   if (count === 0) {
     console.error(`[jqka] ${date} ${stock.code} ${stock.name} 无法解析连板 high_days=${boards}`);
   }
-  const sectorNames = sectors.get(stock.code) ?? [];
+  const detail = blockDetails.get(stock.code);
+  const sectorNames = detail?.sectors ?? [];
   if (sectorNames.length === 0) {
     console.log(`[jqka] ${date} ${stock.code} ${stock.name} 不在热门板块列表里，所属板块为空`);
   }
@@ -146,7 +175,38 @@ function toRow(date: string, stock: PoolStock, sectors: Map<string, string[]>): 
     sealBucket: sealTime ? sealTimeBucket(sealTime) : "",
     reason: (stock.reason_type ?? "").replace(/\s+/g, " ").trim(),
     sectors: sectorNames.join("、"),
+    reasonInfo: detail?.reasonInfo ?? "",
   };
+}
+
+async function backfillReasonInfoForDates(db: DatabaseSync, dates: string[]): Promise<number> {
+  const needDates = getDatesMissingReasonInfo(db, dates);
+  if (needDates.length === 0) return 0;
+  console.log(`[sync] 补齐 ${needDates.length} 个已有交易日的同花顺 block_top 个股介绍说明…`);
+  let updated = 0;
+  for (const date of needDates) {
+    try {
+      const details = await fetchBlockTopDetails(date);
+      const reasonInfoByCode = new Map<string, string>();
+      for (const [code, info] of details.entries()) {
+        if (info.reasonInfo) reasonInfoByCode.set(code, info.reasonInfo);
+      }
+      updateDayReasonInfo(db, date, reasonInfoByCode);
+      updated += 1;
+      await sleep(150);
+    } catch (err) {
+      console.error(
+        `[sync] ${date} 回填 block_top 个股说明失败（非致命）: ${err instanceof Error ? err.message : err}`,
+      );
+    }
+  }
+  return updated;
+}
+
+/** 为库内最近 days 个交易日中缺失 reason_info 的记录回填 block_top 说明。 */
+export async function backfillRecentReasonInfo(db: DatabaseSync, days: number): Promise<void> {
+  const recentDates = getTradingDates(db).slice(-days);
+  await backfillReasonInfoForDates(db, recentDates);
 }
 
 /**
@@ -168,7 +228,7 @@ export async function syncMissingDays(db: DatabaseSync, days: number): Promise<v
       console.log(`[sync] ${date} 在交易日历内但涨停池为空，跳过`);
       continue;
     }
-    const sectors = await fetchBlockTop(date);
+    const blockDetails = await fetchBlockTopDetails(date);
     const seen = new Set<string>();
     const rows: LimitUpRow[] = [];
     for (const stock of stocks) {
@@ -177,13 +237,15 @@ export async function syncMissingDays(db: DatabaseSync, days: number): Promise<v
         continue;
       }
       seen.add(stock.code);
-      rows.push(toRow(date, stock, sectors));
+      rows.push(toRow(date, stock, blockDetails));
     }
     saveDayToDb(db, date, rows);
     saved += 1;
     console.log(`[sync] ${date} 落库 ${rows.length} 只涨停`);
     await sleep(200);
   }
+
+  await backfillReasonInfoForDates(db, target);
 
   console.log(`[sync] 补齐完成：本次落库 ${saved} 个交易日`);
 }
