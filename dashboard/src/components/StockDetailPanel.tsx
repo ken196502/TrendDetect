@@ -13,9 +13,8 @@ import {
   ShieldAlert,
   Sparkles,
   Star,
-  TrendingUp,
 } from 'lucide-react';
-import type { PickKLine, WeeklyPick, WeeklyPicksData } from '../types';
+import type { WeeklyPick, WeeklyPicksData } from '../types';
 import {
   buildStockCodeMap,
   formatNetAmtWan,
@@ -29,166 +28,7 @@ import {
   isLeaderPick,
 } from '../utils/format';
 import { CitationText } from './CitationText';
-
-type KlinePeriod = 'day' | 'week' | 'month';
-
-export const DetailedKlineChart: React.FC<{
-  bars: PickKLine[];
-  periodLabel: string;
-  compact?: boolean;
-}> = ({ bars, periodLabel, compact = false }) => {
-  const [hoveredIdx, setHoveredIdx] = React.useState<number | null>(null);
-
-  if (!bars || bars.length === 0) {
-    return (
-      <div style={{ padding: compact ? '18px 8px' : '28px 12px', textAlign: 'center', color: 'var(--text-muted)', fontSize: 12 }}>
-        暂无{periodLabel} K 线数据
-      </div>
-    );
-  }
-
-  const W = compact ? 400 : 680;
-  const H = compact ? 164 : 220;
-  const PAD = compact
-    ? { top: 10, right: 44, bottom: 20, left: 6 }
-    : { top: 14, right: 48, bottom: 24, left: 10 };
-  const plotW = W - PAD.left - PAD.right;
-  const plotH = H - PAD.top - PAD.bottom;
-
-  let min = Infinity;
-  let max = -Infinity;
-  for (const b of bars) {
-    min = Math.min(min, b.low, b.open, b.close);
-    max = Math.max(max, b.high, b.open, b.close);
-  }
-  const range = max - min;
-  const padPrice = range > 0 ? range * 0.06 : Math.max(0.5, min * 0.05);
-  min -= padPrice;
-  max += padPrice;
-
-  const toY = (price: number) => PAD.top + plotH - ((price - min) / (max - min)) * plotH;
-  const slot = plotW / bars.length;
-  const bodyW = Math.max(4, Math.min(compact ? 14 : 18, slot * 0.62));
-
-  const activeBar = hoveredIdx !== null ? bars[hoveredIdx] : bars[bars.length - 1];
-  const prevBar =
-    hoveredIdx !== null
-      ? hoveredIdx > 0
-        ? bars[hoveredIdx - 1]
-        : null
-      : bars.length > 1
-        ? bars[bars.length - 2]
-        : null;
-  const refClose = prevBar?.close ?? activeBar.open;
-  const chgPct = refClose > 0 ? ((activeBar.close - refClose) / refClose) * 100 : 0;
-
-  const gridLevels = (compact ? [0, 0.33, 0.67, 1] : [0, 0.25, 0.5, 0.75, 1]).map(
-    (t) => min + t * (max - min),
-  );
-  const tickStep = Math.max(1, Math.ceil(bars.length / (compact ? 4 : 6)));
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      {/* OHLC Readout Bar */}
-      <div className={`kline-readout mono ${compact ? 'kline-readout-compact' : ''}`}>
-        <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{activeBar.date}</span>
-        <span>开 {activeBar.open.toFixed(2)}</span>
-        <span>高 {activeBar.high.toFixed(2)}</span>
-        <span>低 {activeBar.low.toFixed(2)}</span>
-        <span>收 {activeBar.close.toFixed(2)}</span>
-        <span
-          style={{
-            fontWeight: 600,
-            color: chgPct > 0 ? '#df5452' : chgPct < 0 ? '#2f7d4d' : 'var(--text-secondary)',
-          }}
-        >
-          {chgPct > 0 ? '+' : ''}
-          {chgPct.toFixed(2)}%
-        </span>
-      </div>
-
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        style={{ width: '100%', height: 'auto', display: 'block', userSelect: 'none' }}
-        onMouseLeave={() => setHoveredIdx(null)}
-      >
-        {/* Horizontal Grid & Right Price Axis */}
-        {gridLevels.map((price, idx) => {
-          const y = toY(price);
-          return (
-            <g key={idx}>
-              <line x1={PAD.left} x2={PAD.left + plotW} y1={y} y2={y} stroke="#efefed" strokeWidth={1} />
-              <text
-                x={PAD.left + plotW + 5}
-                y={y + 3}
-                fontSize={compact ? 9.5 : 10}
-                fill="#9b9a97"
-                fontFamily="var(--font-mono)"
-              >
-                {price.toFixed(2)}
-              </text>
-            </g>
-          );
-        })}
-
-        {/* Candlesticks */}
-        {bars.map((bar, idx) => {
-          const cx = PAD.left + slot * idx + slot / 2;
-          const up = bar.close >= bar.open;
-          const flat = bar.close === bar.open;
-          const color = flat ? '#787774' : up ? '#df5452' : '#2f7d4d';
-          const yOpen = toY(bar.open);
-          const yClose = toY(bar.close);
-          const bodyTop = Math.min(yOpen, yClose);
-          const bodyH = Math.max(1.5, Math.abs(yClose - yOpen));
-          const isHovered = hoveredIdx === idx;
-
-          return (
-            <g
-              key={`${bar.date}-${idx}`}
-              onMouseEnter={() => setHoveredIdx(idx)}
-              style={{ cursor: 'crosshair' }}
-            >
-              <rect
-                x={PAD.left + slot * idx}
-                y={PAD.top}
-                width={slot}
-                height={plotH}
-                fill={isHovered ? 'rgba(55, 53, 47, 0.05)' : 'transparent'}
-              />
-              {isHovered && (
-                <line
-                  x1={cx}
-                  x2={cx}
-                  y1={PAD.top}
-                  y2={PAD.top + plotH}
-                  stroke="#b4b3ae"
-                  strokeDasharray="3 3"
-                  strokeWidth={1}
-                />
-              )}
-              <line x1={cx} x2={cx} y1={toY(bar.high)} y2={toY(bar.low)} stroke={color} strokeWidth={1.2} />
-              <rect x={cx - bodyW / 2} y={bodyTop} width={bodyW} height={bodyH} fill={color} rx={0.8} />
-
-              {(idx % tickStep === 0 || idx === bars.length - 1) && (
-                <text
-                  x={cx}
-                  y={H - 5}
-                  textAnchor="middle"
-                  fontSize={9.5}
-                  fill="#9b9a97"
-                  fontFamily="var(--font-mono)"
-                >
-                  {formatShortDate(bar.date)}
-                </text>
-              )}
-            </g>
-          );
-        })}
-      </svg>
-    </div>
-  );
-};
+import { RealtimeKlineChart } from './RealtimeKlineChart';
 
 interface StockDetailPanelProps {
   data: WeeklyPicksData;
@@ -219,7 +59,6 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
 }) => {
   const { sectors, references } = data;
   const stockCodes = React.useMemo(() => buildStockCodeMap(data), [data]);
-  const [klinePeriod, setKlinePeriod] = React.useState<KlinePeriod>('day');
   const isSidebar = mode === 'sidebar';
 
   const isLeader = isLeaderPick(pick);
@@ -232,13 +71,6 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
   const fullSectorReport = pick.matchedSector
     ? sectors.find((s) => s.sector === pick.matchedSector!.sector)
     : undefined;
-
-  const currentBars: PickKLine[] =
-    klinePeriod === 'day'
-      ? pick.klines?.day ?? []
-      : klinePeriod === 'week'
-        ? pick.klines?.week ?? []
-        : pick.klines?.month ?? [];
 
   const isSameSectorContext = Boolean(
     currentSectorContext && pick.matchedSector?.sector === currentSectorContext,
@@ -662,36 +494,11 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
         <div className="detail-sidebar-body">
           {/* K-Line */}
           <div className="detail-sidebar-section" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div className="section-heading">
-              <h2 className="sidebar-sub-title">
-                <TrendingUp size={13} />
-                多周期 K 线
-              </h2>
-              <div className="btn-group" style={{ gap: 3 }}>
-                {(
-                  [
-                    { key: 'day', label: `日(${pick.klines?.day?.length ?? 0})` },
-                    { key: 'week', label: `周(${pick.klines?.week?.length ?? 0})` },
-                    { key: 'month', label: `月(${pick.klines?.month?.length ?? 0})` },
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.key}
-                    type="button"
-                    className={`btn ${klinePeriod === tab.key ? 'btn-primary' : ''}`}
-                    style={{ padding: '2px 7px', fontSize: 11 }}
-                    onClick={() => setKlinePeriod(tab.key)}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <DetailedKlineChart
-              key={`${pick.code}-${klinePeriod}`}
-              bars={currentBars}
-              periodLabel={klinePeriod === 'day' ? '日' : klinePeriod === 'week' ? '周' : '月'}
+            <RealtimeKlineChart
+              code={pick.code}
+              fallbackKlines={pick.klines}
+              limitUpDate={pick.latestLimitUpDate}
+              lhbDate={pick.lhbControl?.latestDate}
               compact
             />
 
@@ -812,35 +619,11 @@ export const StockDetailPanel: React.FC<StockDetailPanelProps> = ({
 
       {/* Interactive Multi-Period K-Line Panel */}
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <div className="section-heading">
-          <h2 className="section-title">
-            <TrendingUp size={15} />
-            多周期 K 线走势
-          </h2>
-          <div className="btn-group">
-            {(
-              [
-                { key: 'day', label: `日K (${pick.klines?.day?.length ?? 0})` },
-                { key: 'week', label: `周K (${pick.klines?.week?.length ?? 0})` },
-                { key: 'month', label: `月K (${pick.klines?.month?.length ?? 0})` },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.key}
-                type="button"
-                className={`btn ${klinePeriod === tab.key ? 'btn-primary' : ''}`}
-                onClick={() => setKlinePeriod(tab.key)}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <DetailedKlineChart
-          key={`${pick.code}-${klinePeriod}`}
-          bars={currentBars}
-          periodLabel={klinePeriod === 'day' ? '日' : klinePeriod === 'week' ? '周' : '月'}
+        <RealtimeKlineChart
+          code={pick.code}
+          fallbackKlines={pick.klines}
+          limitUpDate={pick.latestLimitUpDate}
+          lhbDate={pick.lhbControl?.latestDate}
         />
 
         {/* Momentum Sub-Metrics */}
