@@ -19,6 +19,8 @@ import type { PickKLine, PickKLines } from '../types';
 import {
   fetchLiveKLines,
   fetchLiveMinute,
+  getCachedLiveKLines,
+  getCachedLiveMinute,
   isAShareTradingSession,
   type ChartPeriod,
   type LiveKLineBar,
@@ -138,9 +140,9 @@ export const RealtimeKlineChart: React.FC<RealtimeKlineChartProps> = ({
   const [refreshTick, setRefreshTick] = React.useState(0);
   const [loading, setLoading] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
-  const [liveBars, setLiveBars] = React.useState<LiveKLineBar[] | null>(null);
-  const [minuteData, setMinuteData] = React.useState<LiveMinuteResult | null>(null);
-  const [quote, setQuote] = React.useState<LiveQuote | null>(null);
+  const [liveState, setLiveState] = React.useState<{ key: string; bars: LiveKLineBar[] } | null>(null);
+  const [minuteState, setMinuteState] = React.useState<{ key: string; data: LiveMinuteResult } | null>(null);
+  const [quoteState, setQuoteState] = React.useState<{ code: string; quote: LiveQuote } | null>(null);
   const [isFallback, setIsFallback] = React.useState(false);
 
   const [hoveredBarIdx, setHoveredBarIdx] = React.useState<number | null>(null);
@@ -151,6 +153,8 @@ export const RealtimeKlineChart: React.FC<RealtimeKlineChartProps> = ({
   const forceNextFetchRef = React.useRef(false);
   const lastViewKeyRef = React.useRef<string>('');
   const savedRangeRef = React.useRef<{ from: number; to: number } | null>(null);
+
+  const requestKey = `${code}|${period}`;
 
   const fallbackBars = React.useMemo(() => {
     if (period === 'minute') return [];
@@ -163,26 +167,40 @@ export const RealtimeKlineChart: React.FC<RealtimeKlineChartProps> = ({
     return toFallbackBars(list);
   }, [fallbackKlines, period]);
 
+  const cachedKline = period !== 'minute' ? getCachedLiveKLines(code, period) : null;
+  const cachedMinute = period === 'minute' ? getCachedLiveMinute(code) : null;
+
+  const liveBars =
+    liveState?.key === requestKey
+      ? liveState.bars
+      : cachedKline && cachedKline.bars.length > 0
+        ? cachedKline.bars
+        : null;
+
+  const minuteData =
+    minuteState?.key === requestKey ? minuteState.data : cachedMinute;
+
+  const quote =
+    quoteState?.code === code
+      ? quoteState.quote
+      : cachedKline?.quote ?? cachedMinute?.quote ?? null;
+
+  const usingLiveBars = Boolean(liveBars && liveBars.length > 0);
+
   const activeBars = React.useMemo(() => {
     if (period === 'minute') return [];
     if (liveBars && liveBars.length > 0) return liveBars;
     return fallbackBars;
   }, [period, liveBars, fallbackBars]);
 
-  // 切换股票或周期时重置悬停态与旧数据，避免闪现上一只股票曲线
+  // 切换股票或周期时重置悬停态、错误与视野缓存
   React.useEffect(() => {
-    setLiveBars(null);
-    setMinuteData(null);
     setHoveredBarIdx(null);
     setHoveredMinuteIdx(null);
     setErrorMsg(null);
     setIsFallback(false);
+    savedRangeRef.current = null;
   }, [code, period]);
-
-  // 切换股票时重置报价
-  React.useEffect(() => {
-    setQuote(null);
-  }, [code]);
 
   // 拉取腾讯实时行情（K 线或分时）
   React.useEffect(() => {
@@ -199,8 +217,8 @@ export const RealtimeKlineChart: React.FC<RealtimeKlineChartProps> = ({
         if (period === 'minute') {
           const res = await fetchLiveMinute(code, { force, signal: controller.signal });
           if (cancelled) return;
-          setMinuteData(res);
-          if (res.quote) setQuote(res.quote);
+          setMinuteState({ key: requestKey, data: res });
+          if (res.quote) setQuoteState({ code, quote: res.quote });
           setIsFallback(false);
           if (res.points.length === 0) {
             setErrorMsg('暂无今日分时成交数据');
@@ -208,12 +226,12 @@ export const RealtimeKlineChart: React.FC<RealtimeKlineChartProps> = ({
         } else {
           const res = await fetchLiveKLines(code, period, { force, signal: controller.signal });
           if (cancelled) return;
-          if (res.quote) setQuote(res.quote);
+          if (res.quote) setQuoteState({ code, quote: res.quote });
           if (res.bars.length > 0) {
-            setLiveBars(res.bars);
+            setLiveState({ key: requestKey, bars: res.bars });
             setIsFallback(false);
           } else {
-            setLiveBars(null);
+            setLiveState(null);
             setIsFallback(fallbackBars.length > 0);
             if (fallbackBars.length === 0) {
               setErrorMsg('接口未返回该周期 K 线数据');
@@ -240,7 +258,7 @@ export const RealtimeKlineChart: React.FC<RealtimeKlineChartProps> = ({
       cancelled = true;
       controller.abort();
     };
-  }, [code, period, refreshTick, fallbackBars.length]);
+  }, [code, period, requestKey, refreshTick, fallbackBars.length]);
 
   // 盘中自动每 15 秒静默刷新（仅在页面可见时触发）
   React.useEffect(() => {
@@ -311,7 +329,7 @@ export const RealtimeKlineChart: React.FC<RealtimeKlineChartProps> = ({
         secondsVisible: false,
         rightOffset: isMinute ? 2 : 3,
         barSpacing: isMinute ? 2.5 : compact ? 6 : 8,
-        minBarSpacing: isMinute ? 1 : 2.5,
+        minBarSpacing: isMinute ? 1 : 1.5,
       },
       handleScroll: {
         mouseWheel: true,
@@ -528,11 +546,7 @@ export const RealtimeKlineChart: React.FC<RealtimeKlineChartProps> = ({
         );
       }
 
-      // 默认视野：聚焦最近 55（侧边栏）或 85（详情页）根 K 线；同股同周期静默刷新则保留用户当前视野
-      const viewKey = `${code}|${period}|${compact ? 'c' : 'f'}`;
-      if (lastViewKeyRef.current === viewKey && savedRangeRef.current) {
-        chart.timeScale().setVisibleLogicalRange(savedRangeRef.current);
-      } else {
+      const applyDefaultView = () => {
         const defaultVisible = compact ? 55 : 85;
         if (activeBars.length > defaultVisible) {
           chart.timeScale().setVisibleLogicalRange({
@@ -542,7 +556,19 @@ export const RealtimeKlineChart: React.FC<RealtimeKlineChartProps> = ({
         } else {
           chart.timeScale().fitContent();
         }
+      };
+
+      // 默认视野：每次切换个股、周期或从静态快照升级为实时数据时重置视野；
+      // 仅同股同周期实时数据静默刷新（或切换 MA）时保留用户当前视野
+      const viewKey = `${code}|${period}|${usingLiveBars ? 'live' : 'fallback'}|${compact ? 'c' : 'f'}`;
+      let needsResizeReset = false;
+      if (lastViewKeyRef.current === viewKey && savedRangeRef.current) {
+        chart.timeScale().setVisibleLogicalRange(savedRangeRef.current);
+      } else {
+        savedRangeRef.current = null;
+        applyDefaultView();
         lastViewKeyRef.current = viewKey;
+        needsResizeReset = el.clientWidth < 200;
       }
 
       const dateToIdx = new Map<string, number>();
@@ -555,6 +581,32 @@ export const RealtimeKlineChart: React.FC<RealtimeKlineChartProps> = ({
         const idx = dateToIdx.get(param.time);
         setHoveredBarIdx(idx !== undefined ? idx : null);
       });
+
+      const observer = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const w = Math.floor(entry.contentRect.width);
+          if (w > 0) {
+            chart.applyOptions({ width: w });
+            if (needsResizeReset && w >= 200) {
+              needsResizeReset = false;
+              applyDefaultView();
+            }
+          }
+        }
+      });
+      observer.observe(el);
+
+      return () => {
+        const currentRange = chart.timeScale().getVisibleLogicalRange();
+        if (currentRange && usingLiveBars) {
+          savedRangeRef.current = { from: currentRange.from, to: currentRange.to };
+        } else {
+          savedRangeRef.current = null;
+        }
+        observer.disconnect();
+        chart.remove();
+        chartRef.current = null;
+      };
     }
 
     const observer = new ResizeObserver((entries) => {
@@ -562,23 +614,19 @@ export const RealtimeKlineChart: React.FC<RealtimeKlineChartProps> = ({
         const w = Math.floor(entry.contentRect.width);
         if (w > 0) {
           chart.applyOptions({ width: w });
+          chart.timeScale().fitContent();
         }
       }
     });
     observer.observe(el);
 
     return () => {
-      const currentRange = chart.timeScale().getVisibleLogicalRange();
-      if (currentRange && !isMinute) {
-        savedRangeRef.current = { from: currentRange.from, to: currentRange.to };
-      } else {
-        savedRangeRef.current = null;
-      }
+      savedRangeRef.current = null;
       observer.disconnect();
       chart.remove();
       chartRef.current = null;
     };
-  }, [code, period, activeBars, minuteData, showMa, compact, limitUpDate, lhbDate]);
+  }, [code, period, usingLiveBars, activeBars, minuteData, showMa, compact, limitUpDate, lhbDate]);
 
   const handleManualRefresh = () => {
     forceNextFetchRef.current = true;

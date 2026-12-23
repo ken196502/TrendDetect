@@ -65,6 +65,31 @@ interface CacheEntry<T> {
 const klineCache = new Map<string, CacheEntry<LiveKLineResult>>();
 const minuteCache = new Map<string, CacheEntry<LiveMinuteResult>>();
 
+/** 同步读取未过期的 K 线内存缓存（用于切换回已查看个股时零闪烁渲染）。 */
+export function getCachedLiveKLines(
+  code: string,
+  period: LiveKLinePeriod,
+  count?: number,
+): LiveKLineResult | null {
+  const symbol = toTencentSymbol(code);
+  const resolvedCount = count ?? DEFAULT_COUNTS[period];
+  const cached = klineCache.get(`${symbol}:${period}:${resolvedCount}`);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+  return null;
+}
+
+/** 同步读取未过期的分时内存缓存。 */
+export function getCachedLiveMinute(code: string): LiveMinuteResult | null {
+  const symbol = toTencentSymbol(code);
+  const cached = minuteCache.get(`${symbol}:minute`);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+  return null;
+}
+
 /** 将 6 位 A 股代码转为腾讯行情代码（sh / sz / bj）。 */
 export function toTencentSymbol(code: string): string {
   const trimmed = code.trim();
