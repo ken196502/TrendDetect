@@ -47,6 +47,9 @@ export interface WeeklyPickItem {
   activityScore: number;
   riskPenalty: number;
   riskReasons: string[];
+  /** 均线回踩加分（日K最低价低于且收盘价高于 MA5/10/20） */
+  maPullbackBonus?: number;
+  maPullbackLabels?: string[];
   positionStage: PositionStage;
   direction: TrendDirection;
   bullTotal: number;
@@ -608,6 +611,22 @@ function computeRiskAssessment(
   };
 }
 
+/** 均线回踩加分分值：最新日K最低价跌破但收盘价站回 MA5/MA10/MA20 任一均线。 */
+const MA_PULLBACK_BONUS = 5;
+
+function computeMaPullbackBonus(ohlc: PeriodMomentum["ohlc"]): { bonus: number; labels: string[] } {
+  if (!ohlc || ohlc.length === 0) return { bonus: 0, labels: [] };
+  const latest = ohlc[ohlc.length - 1]!;
+  const labels: string[] = [];
+  for (const period of [5, 10, 20]) {
+    if (ohlc.length < period) continue;
+    const closes = ohlc.slice(-period).reduce((sum, b) => sum + b.close, 0);
+    const ma = closes / period;
+    if (latest.low < ma && latest.close > ma) labels.push(`MA${period}`);
+  }
+  return { bonus: labels.length > 0 ? MA_PULLBACK_BONUS : 0, labels };
+}
+
 /** 榜单携带的 K 线根数：日线看形态、周/月线看趋势，控制 JSON 体积。 */
 const PICK_KLINE_BARS = { day: 30, week: 12, month: 12 } as const;
 
@@ -754,14 +773,16 @@ export function buildWeeklyPicks(
       recentTopDates,
       lhbControl,
     );
+    const maPullback = computeMaPullbackBonus(r.day?.ohlc);
     const rawFinalScore =
       momentumScore * momentumWeight +
       match.newsScore * newsWeight +
       activityScore * activityWeight;
-    const finalScore = round1(clamp(rawFinalScore - riskPenalty, 0, 100));
+    const finalScore = round1(clamp(rawFinalScore + maPullback.bonus - riskPenalty, 0, 100));
 
     const tags: string[] = [];
     tags.push(positionStage);
+    if (maPullback.bonus > 0) tags.push(`回踩${maPullback.labels.join("/")}`);
     if (match.tier === "主攻") tags.push("主攻主线");
     else if (match.tier === "观察") tags.push("轮动观察");
     else if (match.tier === "规避") tags.push("防退潮规避");
@@ -791,6 +812,9 @@ export function buildWeeklyPicks(
       activityScore,
       riskPenalty,
       riskReasons,
+      ...(maPullback.bonus > 0
+        ? { maPullbackBonus: maPullback.bonus, maPullbackLabels: maPullback.labels }
+        : {}),
       positionStage,
       direction: r.combined.direction,
       bullTotal,
@@ -885,6 +909,7 @@ export function toWeeklyPicksCsv(picks: WeeklyPickItem[]): string {
     "资讯分",
     "活跃度分",
     "风险扣分",
+    "均线回踩加分",
     "位置阶段",
     "方向",
     "总多头分(%)",
@@ -917,6 +942,7 @@ export function toWeeklyPicksCsv(picks: WeeklyPickItem[]): string {
         p.newsScore.toFixed(1),
         p.activityScore.toFixed(1),
         p.riskPenalty > 0 ? `-${p.riskPenalty.toFixed(1)}` : "0.0",
+        p.maPullbackBonus ? `+${p.maPullbackBonus}(${p.maPullbackLabels?.join("/")})` : "0",
         p.positionStage,
         p.direction,
         (p.bullTotal * 100).toFixed(2),

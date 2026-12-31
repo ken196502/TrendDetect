@@ -119,7 +119,7 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
       if (totalW <= 0) return p.finalScore;
       const raw =
         (p.momentumScore * wMomentum + p.newsScore * wNews + p.activityScore * wActivity) / totalW;
-      return Math.max(0, Math.min(100, raw - (p.riskPenalty ?? 0)));
+      return Math.max(0, Math.min(100, raw + (p.maPullbackBonus ?? 0) - (p.riskPenalty ?? 0)));
     },
     [isCustomWeights, wMomentum, wNews, wActivity],
   );

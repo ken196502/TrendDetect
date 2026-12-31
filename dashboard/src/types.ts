@@ -107,6 +107,8 @@ export interface WeeklyPick {
   activityScore: number;
   riskPenalty?: number;
   riskReasons?: string[];
+  maPullbackBonus?: number;
+  maPullbackLabels?: string[];
   positionStage?: PositionStage;
   direction: string;
   bullTotal: number;
