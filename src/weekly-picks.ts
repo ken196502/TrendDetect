@@ -611,12 +611,16 @@ function computeRiskAssessment(
   };
 }
 
-/** 均线回踩加分分值：最新日K最低价跌破但收盘价站回 MA5/MA10/MA20 任一均线。 */
+/** 均线回踩加分分值：最新日K最低价跌破但收盘价站回 MA5/MA10/MA20 任一均线，且非近5日最高价（排除高位放量突破形态）。 */
 const MA_PULLBACK_BONUS = 5;
 
 function computeMaPullbackBonus(ohlc: PeriodMomentum["ohlc"]): { bonus: number; labels: string[] } {
   if (!ohlc || ohlc.length === 0) return { bonus: 0, labels: [] };
   const latest = ohlc[ohlc.length - 1]!;
+  // 近5日（含最新）最高价由最新一根创出时不算回踩，而是新高突破
+  const recent5 = ohlc.slice(-5);
+  const recent5High = Math.max(...recent5.map((b) => b.high));
+  if (latest.high >= recent5High) return { bonus: 0, labels: [] };
   const labels: string[] = [];
   for (const period of [5, 10, 20]) {
     if (ohlc.length < period) continue;
