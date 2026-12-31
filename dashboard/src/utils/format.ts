@@ -163,6 +163,22 @@ export function getSectorMaxScore(scores: SectorDimensionScores): number {
   return (count > 0 ? count : DIMENSION_KEYS.length) * 5;
 }
 
+export function getMaPullbackLabels(p: WeeklyPick): string[] {
+  if (p.maPullbackLabels) return p.maPullbackLabels;
+  const bars = p.klines?.day;
+  if (!bars || bars.length === 0) return [];
+  const latest = bars[bars.length - 1];
+  const recent5High = Math.max(...bars.slice(-5).map((b) => b.high));
+  if (latest.high >= recent5High) return [];
+  const labels: string[] = [];
+  for (const n of [5, 10, 20]) {
+    if (bars.length < n) continue;
+    const ma = bars.slice(-n).reduce((s, b) => s + b.close, 0) / n;
+    if (latest.low < ma && latest.close > ma) labels.push(`MA${n}`);
+  }
+  return labels;
+}
+
 export function exportFilteredPicksCsv(picks: WeeklyPick[], filename = 'weekly-picks-filtered.csv'): void {
   const headers = [
     '排名',
@@ -173,6 +189,7 @@ export function exportFilteredPicksCsv(picks: WeeklyPick[], filename = 'weekly-p
     '资讯分',
     '活跃度分',
     '风险扣分',
+    '均线回踩',
     '位置阶段',
     '多空净优势(%)',
     '命中板块',
@@ -203,6 +220,9 @@ export function exportFilteredPicksCsv(picks: WeeklyPick[], filename = 'weekly-p
     p.newsScore.toFixed(1),
     p.activityScore.toFixed(1),
     p.riskPenalty ? `-${p.riskPenalty.toFixed(1)}` : '0.0',
+    getMaPullbackLabels(p).length > 0
+      ? `${getMaPullbackLabels(p).join('/')} (+${p.maPullbackBonus ?? 5})`
+      : '',
     p.positionStage ?? '',
     (p.bullBearEdge * 100).toFixed(2),
     p.matchedSector?.sector ?? '',

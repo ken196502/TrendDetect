@@ -29,6 +29,7 @@ import {
   getTierTagClass,
   getXueqiuStockUrl,
   isLeaderPick,
+  getMaPullbackLabels,
 } from '../utils/format';
 
 import type { PicksViewKey } from '../utils/router';
@@ -75,6 +76,7 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
 
   const [minBoards, setMinBoards] = React.useState<number>(0);
   const [hideHighRisk, setHideHighRisk] = React.useState<boolean>(false);
+  const [onlyMaPullback, setOnlyMaPullback] = React.useState<boolean>(false);
   const [sortKey, setSortKey] = React.useState<SortKey>('finalScore');
   const [sortDir, setSortDir] = React.useState<'asc' | 'desc'>('desc');
   const [selectedCode, setSelectedCode] = React.useState<string | null>(null);
@@ -161,6 +163,7 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
       if (dateFilter && p.latestLimitUpDate !== dateFilter) return false;
       if (minBoards > 0 && p.maxBoardCount < minBoards) return false;
       if (hideHighRisk && (p.positionStage === '高位预警' || p.maxBoardCount >= 3)) return false;
+      if (onlyMaPullback && getMaPullbackLabels(p).length === 0) return false;
 
       return true;
     });
@@ -184,7 +187,7 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
       }
       return ((va as number) - (vb as number)) * dir;
     });
-  }, [picks, view, sectorFilter, dateFilter, minBoards, hideHighRisk, sortKey, sortDir, computeScore]);
+  }, [picks, view, sectorFilter, dateFilter, minBoards, hideHighRisk, onlyMaPullback, sortKey, sortDir, computeScore]);
 
   const activePick = React.useMemo(() => {
     if (filteredPicks.length === 0) return null;
@@ -225,7 +228,7 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
     { key: 'unmatched', label: '未命中高动量', count: viewCounts.unmatched },
   ];
 
-  const hasActiveFilters = Boolean(sectorFilter || dateFilter || minBoards > 0 || hideHighRisk || view !== 'all');
+  const hasActiveFilters = Boolean(sectorFilter || dateFilter || minBoards > 0 || hideHighRisk || onlyMaPullback || view !== 'all');
 
   return (
     <div className="section-block" style={{ gap: 10 }}>
@@ -385,6 +388,16 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
             隐藏高位预警
           </button>
 
+          <button
+            type="button"
+            className={`btn ${onlyMaPullback ? 'btn-primary' : ''}`}
+            onClick={() => setOnlyMaPullback((v) => !v)}
+            title="只显示最新日K最低价跌破且收盘价站回 MA5/MA10/MA20（且未创5日新高）的标的"
+          >
+            <Filter size={12} />
+            仅看回踩
+          </button>
+
           {dateFilter && (
             <span className="tag tag-blue" style={{ gap: 5, padding: '2px 7px' }}>
               <Filter size={11} />
@@ -410,6 +423,7 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
                 onDateFilterChange('');
                 setMinBoards(0);
                 setHideHighRisk(false);
+                setOnlyMaPullback(false);
               }}
             >
               <X size={12} />
@@ -441,6 +455,9 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
               </th>
               <th className="sortable text-right" onClick={() => handleSort('activityScore')} style={{ width: 64 }}>
                 <span className="th-inner">活跃 {renderSortIcon('activityScore')}</span>
+              </th>
+              <th style={{ width: 96 }} title="日K最低价跌破且收盘价站回均线（MA5/10/20），+5分">
+                <span className="th-inner">回踩</span>
               </th>
               <th style={{ width: 82 }} title="近 5 根日 K">
                 <span className="th-inner">日K</span>
@@ -476,7 +493,7 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
           <tbody>
             {filteredPicks.length === 0 ? (
               <tr>
-                <td colSpan={16} style={{ textAlign: 'center', padding: '28px 12px', color: 'var(--text-muted)' }}>
+                <td colSpan={17} style={{ textAlign: 'center', padding: '28px 12px', color: 'var(--text-muted)' }}>
                   没有符合当前筛选条件的标的
                 </td>
               </tr>
@@ -563,6 +580,22 @@ export const PicksTableSection: React.FC<PicksTableSectionProps> = ({
                     </td>
                     <td className="text-right mono">{p.newsScore.toFixed(0)}</td>
                     <td className="text-right mono">{p.activityScore.toFixed(0)}</td>
+                    <td>
+                      {(() => {
+                        const labels = getMaPullbackLabels(p);
+                        return labels.length > 0 ? (
+                          <span
+                            className="tag tag-green"
+                            style={{ fontSize: 10.5, whiteSpace: 'nowrap' }}
+                            title={`均线回踩 +${p.maPullbackBonus ?? 5}分：最低价跌破且收盘价站回 ${labels.join('、')}`}
+                          >
+                            {labels.join('/')}
+                          </span>
+                        ) : (
+                          <span style={{ color: 'var(--text-muted)' }}>—</span>
+                        );
+                      })()}
+                    </td>
                     <td>
                       <MiniKline bars={p.klines?.day} label="日" count={10} />
                     </td>
