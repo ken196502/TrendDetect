@@ -7,6 +7,7 @@ import {
   Crown,
   Download,
   ExternalLink,
+  Filter,
   PanelRightOpen,
   RotateCcw,
 } from 'lucide-react';
@@ -22,6 +23,7 @@ import {
   formatPct,
   formatShortDate,
   getControlLevelTagClass,
+  getMaPullbackLabels,
   getPositionStageTagClass,
   getSectorMaxScore,
   getSectorTier,
@@ -72,6 +74,7 @@ export const LeadersSection: React.FC<LeadersSectionProps> = ({
   const [view, setView] = React.useState<LeadersViewKey>('all');
   const [sectorFilter, setSectorFilter] = React.useState<string>('');
   const [tierFilter, setTierFilter] = React.useState<string>('');
+  const [onlyMaPullback, setOnlyMaPullback] = React.useState<boolean>(false);
   const [sortKey, setSortKey] = React.useState<SortKey>('maxBoardCount');
   const [sortDir, setSortDir] = React.useState<'asc' | 'desc'>('desc');
   const [selectedCode, setSelectedCode] = React.useState<string | null>(null);
@@ -165,6 +168,7 @@ export const LeadersSection: React.FC<LeadersSectionProps> = ({
       }
 
       if (tierFilter && p.tier !== tierFilter) return false;
+      if (onlyMaPullback && getMaPullbackLabels(p).length === 0) return false;
       return true;
     });
 
@@ -188,7 +192,7 @@ export const LeadersSection: React.FC<LeadersSectionProps> = ({
       }
       return b.finalScore - a.finalScore;
     });
-  }, [leaderPool, latestDate, view, sectorFilter, tierFilter, sortKey, sortDir]);
+  }, [leaderPool, latestDate, view, sectorFilter, tierFilter, onlyMaPullback, sortKey, sortDir]);
 
   const activePick = React.useMemo(() => {
     if (selectedCode) {
@@ -227,7 +231,7 @@ export const LeadersSection: React.FC<LeadersSectionProps> = ({
     { key: 'high', label: '高位龙头 (≥3板)', count: counts.high },
   ];
 
-  const hasActiveFilters = Boolean(sectorFilter || tierFilter || view !== 'all');
+  const hasActiveFilters = Boolean(sectorFilter || tierFilter || onlyMaPullback || view !== 'all');
 
   const handleInspectPick = (pick: WeeklyPick) => {
     if (isWide) {
@@ -485,6 +489,16 @@ export const LeadersSection: React.FC<LeadersSectionProps> = ({
               <option value="未命中">未命中</option>
             </select>
 
+            <button
+              type="button"
+              className={`btn ${onlyMaPullback ? 'btn-primary' : ''}`}
+              onClick={() => setOnlyMaPullback((v) => !v)}
+              title="只显示最新日K最低价跌破且收盘价站回 MA5/MA10/MA20（且未创5日新高）的标的"
+            >
+              <Filter size={12} />
+              仅看回踩
+            </button>
+
             {hasActiveFilters && (
               <button
                 type="button"
@@ -493,6 +507,7 @@ export const LeadersSection: React.FC<LeadersSectionProps> = ({
                   setView('all');
                   setSectorFilter('');
                   setTierFilter('');
+                  setOnlyMaPullback(false);
                 }}
               >
                 <RotateCcw size={12} />
@@ -522,6 +537,9 @@ export const LeadersSection: React.FC<LeadersSectionProps> = ({
                     <th className="text-right sortable" onClick={() => handleSort('newsScore')}>
                       <span className="th-inner">资讯 {renderSortIcon('newsScore')}</span>
                     </th>
+                    <th title="日K最低价跌破且收盘价站回均线（MA5/10/20），+5分">
+                      <span className="th-inner">回踩</span>
+                    </th>
                     <th>日K</th>
                     <th>周K</th>
                     <th>月K</th>
@@ -540,7 +558,7 @@ export const LeadersSection: React.FC<LeadersSectionProps> = ({
                 <tbody>
                   {filteredPicks.length === 0 ? (
                     <tr>
-                      <td colSpan={15} style={{ textAlign: 'center', padding: '28px 12px', color: 'var(--text-muted)' }}>
+                      <td colSpan={16} style={{ textAlign: 'center', padding: '28px 12px', color: 'var(--text-muted)' }}>
                         没有符合当前筛选条件的龙头标的
                       </td>
                     </tr>
@@ -638,6 +656,22 @@ export const LeadersSection: React.FC<LeadersSectionProps> = ({
                             {p.momentumScore.toFixed(1)}
                           </td>
                           <td className="text-right mono">{p.newsScore.toFixed(0)}</td>
+                          <td>
+                            {(() => {
+                              const labels = getMaPullbackLabels(p);
+                              return labels.length > 0 ? (
+                                <span
+                                  className="tag tag-green"
+                                  style={{ fontSize: 10.5, whiteSpace: 'nowrap' }}
+                                  title={`均线回踩 +${p.maPullbackBonus ?? 5}分：最低价跌破且收盘价站回 ${labels.join('、')}`}
+                                >
+                                  {labels.join('/')}
+                                </span>
+                              ) : (
+                                <span style={{ color: 'var(--text-muted)' }}>—</span>
+                              );
+                            })()}
+                          </td>
                           <td>
                             <MiniKline bars={p.klines?.day} label="日" count={10} />
                           </td>

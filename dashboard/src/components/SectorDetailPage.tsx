@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Database,
   ExternalLink,
+  Filter,
   Flame,
   PanelRightOpen,
   Sparkles,
@@ -24,6 +25,7 @@ import {
   formatShortDate,
   getActiveDimensionKeys,
   getControlLevelTagClass,
+  getMaPullbackLabels,
   getPositionStageTagClass,
   getSectorMaxScore,
   getSectorTier,
@@ -72,6 +74,7 @@ export const SectorDetailPage: React.FC<SectorDetailPageProps> = ({
       return false;
     }
   });
+  const [onlyMaPullback, setOnlyMaPullback] = React.useState<boolean>(false);
 
   const updateDetailCollapsed = React.useCallback((next: boolean) => {
     setDetailCollapsed(next);
@@ -95,9 +98,12 @@ export const SectorDetailPage: React.FC<SectorDetailPageProps> = ({
   );
 
   const sectorPicks = React.useMemo(() => {
-    const list = dateFilter
+    let list = dateFilter
       ? sectorPicksAll.filter((p) => p.latestLimitUpDate === dateFilter)
       : sectorPicksAll;
+    if (onlyMaPullback) {
+      list = list.filter((p) => getMaPullbackLabels(p).length > 0);
+    }
     const dir = sortDir === 'asc' ? 1 : -1;
     return [...list].sort((a, b) => {
       let diff = 0;
@@ -120,7 +126,7 @@ export const SectorDetailPage: React.FC<SectorDetailPageProps> = ({
       if (diff !== 0) return diff;
       return b.finalScore - a.finalScore;
     });
-  }, [sectorPicksAll, dateFilter, sortKey, sortDir]);
+  }, [sectorPicksAll, dateFilter, onlyMaPullback, sortKey, sortDir]);
 
   const handleSort = (key: SortKey) => {
     if (sortKey === key) {
@@ -383,6 +389,15 @@ export const SectorDetailPage: React.FC<SectorDetailPageProps> = ({
                 })}
               </div>
             )}
+            <button
+              type="button"
+              className={`btn ${onlyMaPullback ? 'btn-primary' : ''}`}
+              onClick={() => setOnlyMaPullback((v) => !v)}
+              title="只显示最新日K最低价跌破且收盘价站回 MA5/MA10/MA20（且未创5日新高）的标的"
+            >
+              <Filter size={12} />
+              仅看回踩
+            </button>
           </div>
           {!isWide && <span className="section-subtitle">点击个股进入深度详情页</span>}
           {isWide && activePick && detailCollapsed && (
@@ -417,6 +432,9 @@ export const SectorDetailPage: React.FC<SectorDetailPageProps> = ({
                     <th className="sortable text-right" onClick={() => handleSort('activityScore')} style={{ width: 64 }}>
                       <span className="th-inner">活跃 {renderSortIcon('activityScore')}</span>
                     </th>
+                    <th style={{ width: 96 }} title="日K最低价跌破且收盘价站回均线（MA5/10/20），+5分">
+                      <span className="th-inner">回踩</span>
+                    </th>
                     <th style={{ width: 80 }}>日K</th>
                     <th
                       className="sortable"
@@ -440,7 +458,7 @@ export const SectorDetailPage: React.FC<SectorDetailPageProps> = ({
                 <tbody>
                   {sectorPicks.length === 0 ? (
                     <tr>
-                      <td colSpan={isWide ? 11 : 12} style={{ textAlign: 'center', padding: '24px 12px', color: 'var(--text-muted)' }}>
+                      <td colSpan={isWide ? 12 : 13} style={{ textAlign: 'center', padding: '24px 12px', color: 'var(--text-muted)' }}>
                         该筛选条件下暂无关联候选股
                       </td>
                     </tr>
@@ -514,6 +532,22 @@ export const SectorDetailPage: React.FC<SectorDetailPageProps> = ({
                             {p.momentumScore.toFixed(1)}
                           </td>
                           <td className="text-right mono">{p.activityScore.toFixed(0)}</td>
+                          <td>
+                            {(() => {
+                              const labels = getMaPullbackLabels(p);
+                              return labels.length > 0 ? (
+                                <span
+                                  className="tag tag-green"
+                                  style={{ fontSize: 10.5, whiteSpace: 'nowrap' }}
+                                  title={`均线回踩 +${p.maPullbackBonus ?? 5}分：最低价跌破且收盘价站回 ${labels.join('、')}`}
+                                >
+                                  {labels.join('/')}
+                                </span>
+                              ) : (
+                                <span style={{ color: 'var(--text-muted)' }}>—</span>
+                              );
+                            })()}
+                          </td>
                           <td>
                             <MiniKline bars={p.klines?.day} label="日" count={10} />
                           </td>
